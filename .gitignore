@@ -62,3 +62,6 @@ ytdlpdata.txt
 gallery-dl/
 urls.txt
 configs/anypic-dl.json
+
+# TLC model-checker state dumps
+formal/states/

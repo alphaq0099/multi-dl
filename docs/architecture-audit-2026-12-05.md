@@ -487,6 +487,24 @@ consistent with the code.
 Verification: **299 passed, 2 skipped** in the local suite; ratchet OK. CI is green on
 Python 3.10 (Windows, run 47548865175).
 
+### Wave 5 outcome (2026-12-05)
+
+- **Shutdown watchdog:** `run_blocking` logs "worker still stopping after Ns" while it
+  waits for a cancelled thread; it never abandons the worker, preserving the
+  join-before-release invariant. Tests cover slow-join warning and fast-join silence.
+- **Formal model:** `formal/QueueClaim.tla` models claim CAS, owner-checked release,
+  dead-owner recovery, and retry with two processes. TLC locally (v1.6/Java 8) verified:
+  Fixed passes; `Buggy_NoCAS` fails with `SingleActiveDownload`;
+  `Buggy_ReleaseWithoutOwnerCheck` fails with `NoDownloadOutsideDownloading`. CI runs
+  both configs on TLC 1.8 (SHA-256 pinned) and requires the negative results. Lean is
+  deliberately skipped (the six-state table is already exhaustively tested; rationale
+  in `formal/README.md`).
+- **GUI polish / CI hygiene:** archive search/filter is debounced 200 ms (generation
+  guard still prevents stale renders); GitHub Actions bumped to checkout v7,
+  setup-python v7, setup-java v6.
+
+Verification: **301 passed, 2 skipped** locally; ratchet OK; py310 syntax clean.
+
 ### Explicit non-goals
 - No directory renames, no over-abstraction of semantically different backends (e.g.
   Telegram/terabox files are not interchangeable), no rewriting working engine adapters.

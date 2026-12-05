@@ -1107,8 +1107,27 @@ async def main(page: ft.Page):
 
         safe_update(archive_list_column)
 
-    archive_search_input.on_change = update_archive_table_ui
-    archive_engine_filter.on_change = update_archive_table_ui
+    # Debounce archive search/filter so typing does not hit SQLite per keystroke.
+    # The generation token inside update_archive_table_ui still discards stale renders.
+    archive_search_debounce: Optional[asyncio.Task] = None
+
+    async def _debounced_archive_refresh():
+        nonlocal archive_search_debounce
+        try:
+            await asyncio.sleep(0.2)
+        except asyncio.CancelledError:
+            return
+        archive_search_debounce = None
+        await update_archive_table_ui()
+
+    def on_archive_filter_change(e):
+        nonlocal archive_search_debounce
+        if archive_search_debounce is not None:
+            archive_search_debounce.cancel()
+        archive_search_debounce = asyncio.create_task(_debounced_archive_refresh())
+
+    archive_search_input.on_change = on_archive_filter_change
+    archive_engine_filter.on_change = on_archive_filter_change
 
     archive_tab_view = ft.Container(
         padding=20,

@@ -92,6 +92,20 @@ Verification: full suite **279 passed, 2 skipped in 41.85s**.
 Verification: full suite **299 passed, 2 skipped in 57.97s**; ratchet OK (Any 125,
 silent excepts 57, status writes 0, ruff 94).
 
+### Wave 5 (2026-12-05)
+- **Shutdown watchdog:** `run_blocking` logs "worker still stopping after Ns" while it
+  waits out a cancelled thread; it never abandons the worker (join-before-release
+  invariant preserved). Tests: `tests/test_workers_watchdog.py`.
+- **TLA+ formal model:** `formal/QueueClaim.tla` + Fixed/Buggy configs. TLC verified
+  locally (v1.6, Java 8): Fixed passes, `Buggy_NoCAS` fails with
+  `SingleActiveDownload`, `Buggy_ReleaseWithoutOwnerCheck` fails with
+  `NoDownloadOutsideDownloading`. CI `formal` job runs TLC 1.8.0 (SHA-256 pinned).
+  Lean deliberately skipped — the six-state table is exhaustively tested already.
+- **GUI/CI polish:** debounced archive search/filter; actions bumped to checkout v7,
+  setup-python v7, setup-java v6.
+
+Verification: full suite **301 passed, 2 skipped**; ratchet OK.
+
 ## 2. Pure structural / DRY cleanups (behavior-preserving)
 
 ### Wave 1 (2026-12-05)

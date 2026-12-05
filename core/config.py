@@ -97,12 +97,14 @@ class ConfigManager:
             "retry_failed_attempts": 3,
             "notifications": True,
             "play_sound": True,
+            "min_free_space_mb": 500,
         },
         "network": {
             "proxy": None,
             "rate_limit": None,
             "timeout": 30,
             "user_agent": None,
+            "allow_private_hosts": False,
         },
         "engine_limits": dict(settings.ENGINE_LIMITS),
         "domain_limits": {

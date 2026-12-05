@@ -7,6 +7,7 @@ from collections import Counter
 from datetime import datetime, timezone
 import json
 import copy
+import logging
 import os
 from functools import wraps
 from pathlib import Path
@@ -18,7 +19,10 @@ from core.models import QueueItem, TaskStatus
 from core.router import URLRouter
 from core.exceptions import ConfigError
 from core.storage import atomic_json_write, file_lock, process_alive
+from core.url_guard import check_url
 from core import settings, status as status_owner
+
+logger = logging.getLogger(__name__)
 
 
 def transaction(method):
@@ -65,13 +69,19 @@ class QueueManager:
         backend: Optional[str] = None,
         priority: int = 0,
         options: Optional[Dict[str, Any]] = None,
-    ) -> QueueItem:
-        """Add a single URL to the queue with automatic pre-routing classification."""
-        resolved_backend = backend or URLRouter.detect_backend_name(url)
+        allow_private: bool = False,
+    ) -> Optional[QueueItem]:
+        """Add a single URL, rejecting unsafe schemes/hosts. Returns None if blocked."""
+        clean_url = str(url).strip()
+        check = check_url(clean_url, allow_private=allow_private)
+        if not check.ok:
+            logger.warning("Rejected queue URL %s: %s", clean_url, check.reason)
+            return None
+        resolved_backend = backend or URLRouter.detect_backend_name(clean_url)
         item_id = str(uuid.uuid4())
         item = QueueItem(
             id=item_id,
-            url=url,
+            url=clean_url,
             backend=resolved_backend,
             priority=priority,
             options=copy.deepcopy(options or {}),
@@ -88,12 +98,17 @@ class QueueManager:
         priority: int = 0,
         options: Optional[Dict[str, Any]] = None,
         backend: Optional[str] = None,
+        allow_private: bool = False,
     ) -> List[QueueItem]:
-        """Adds a collection of URLs to the queue, pre-classifying each link in bulk."""
+        """Add a collection of URLs, skipping blank/comment and unsafe entries."""
         added = []
         for url in urls:
-            clean_url = url.strip()
+            clean_url = str(url).strip()
             if not clean_url or clean_url.startswith("#"):
+                continue
+            check = check_url(clean_url, allow_private=allow_private)
+            if not check.ok:
+                logger.warning("Rejected queue URL %s: %s", clean_url, check.reason)
                 continue
             resolved_backend = backend or URLRouter.detect_backend_name(clean_url)
             item_id = str(uuid.uuid4())

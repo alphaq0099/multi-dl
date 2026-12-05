@@ -505,6 +505,24 @@ Python 3.10 (Windows, run 47548865175).
 
 Verification: **301 passed, 2 skipped** locally; ratchet OK; py310 syntax clean.
 
+### Wave 6 outcome (2026-12-06)
+
+- **GUI Stop:** a Stop button cancels the active batch, shows "Stopping…", and the
+  dispatcher requeues interrupted items (`Interrupted; ready to resume`). The next
+  Start resumes them; no restart needed.
+- **URL ingestion guard:** `core/url_guard.py` allows only `http`/`https`/`tg` and
+  blocks loopback/private/link-local/reserved literal addresses and localhost names.
+  Applied at queue ingestion (CLI, GUI, clipboard watcher, dispatcher)
+  with `network.allow_private_hosts` as the explicit LAN opt-in. DNS names that resolve
+  privately and redirects remain a documented residual (best-effort ingestion guard).
+- **Disk preflight:** `general.min_free_space_mb` (default 500, `0` disables) is checked
+  off-loop before every task; a low-disk condition fails the item with a clear message
+  instead of filling the volume.
+- **Ruff baseline:** intentional late imports in entry points/backends are exempted
+  per-file (E402), tightening the ratchet from 94 to **41**.
+
+Verification: **323 passed, 2 skipped** locally; ratchet OK; TLA+ CI job unchanged.
+
 ### Explicit non-goals
 - No directory renames, no over-abstraction of semantically different backends (e.g.
   Telegram/terabox files are not interchangeable), no rewriting working engine adapters.

@@ -287,7 +287,10 @@ async def test_gui_buttons_are_async_and_links_are_queued_while_busy():
     names = {node.name for node in ast.walk(tree) if isinstance(node, ast.AsyncFunctionDef)}
     assert {'on_download_click', 'on_start_queue_click', 'on_watcher_switch_change',
             'on_add_queue_click', 'on_remove_queue_item', 'on_retry_failed_click',
-            'on_clear_queue_click'} <= names
+            'on_clear_queue_click', 'on_stop_click'} <= names
+    stop_fn = next(n for n in ast.walk(tree)
+                   if isinstance(n, ast.AsyncFunctionDef) and n.name == 'on_stop_click')
+    assert any(isinstance(n, ast.Attribute) and n.attr == 'cancel' for n in ast.walk(stop_fn))
     trigger = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == 'trigger_download')
     # Exercise the busy branch through a wrapper that supplies its closure state.
     factory = ast.parse('async def outer():\n    is_downloading = True\n').body[0]
@@ -297,11 +300,12 @@ async def test_gui_buttons_are_async_and_links_are_queued_while_busy():
     queue = MagicMock()
     namespace = dict(Optional=__import__('typing').Optional, List=list, queue_manager=queue,
                      show_toast=lambda *a, **k: None,
+                     _allow_private_hosts=lambda: False,
                      run_blocking=__import__('core.workers', fromlist=['run_blocking']).run_blocking)
     exec(compile(ast.Module(body=[factory], type_ignores=[]), 'gui_trigger_test', 'exec'), namespace)
     handler = await namespace['outer']()
     await handler(['https://example.com/new'])
-    queue.add_batch.assert_called_once_with(['https://example.com/new'])
+    queue.add_batch.assert_called_once_with(['https://example.com/new'], allow_private=False)
 
 
 def test_cli_download_failure_uses_nonzero_exit():

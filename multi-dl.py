@@ -51,6 +51,7 @@ from core.exceptions import MultiDLError, ConfigError
 from core.models import ArchiveEntry, TaskStatus
 from core.queue_manager import QueueManager
 from core.router import URLRouter
+from core.url_guard import check_url
 from core import settings as engine_settings
 from core.updater import EngineUpdater
 from core.models import BatchSummaryReport
@@ -334,6 +335,14 @@ def silence_run_notifications(config: ConfigManager, options: Optional[dict] = N
         config.set_runtime("general", "play_sound", False)
 
 
+def _allow_private_hosts(config: ConfigManager) -> bool:
+    """Reads network.allow_private_hosts for the URL ingestion guard."""
+    try:
+        return bool(config.get("network", "allow_private_hosts", False))
+    except Exception:
+        return False
+
+
 async def download_url(url: str, backend_name: str = None, options: dict = None):
     config = ConfigManager()
     archive = ArchiveManager(config.archive_db_path)
@@ -341,9 +350,15 @@ async def download_url(url: str, backend_name: str = None, options: dict = None)
 
     silence_run_notifications(config, options)
 
+    check = check_url(url, allow_private=_allow_private_hosts(config))
+    if not check.ok:
+        print(f"{Style.tag('❌', 'BLOCKED', Style.RED)} {check.reason}")
+        return None
+
     batch_queue = new_batch_queue()
     batch_queue.clear()
-    batch_queue.add_batch([url], backend=backend_name, options=options)
+    batch_queue.add_batch([url], backend=backend_name, options=options,
+                          allow_private=_allow_private_hosts(config))
 
     dispatcher = QueueDispatcher(config=config, queue_manager=batch_queue, archive=archive)
     return await dispatcher.run(concurrency=1)
@@ -474,7 +489,7 @@ async def run_retry_failed(config: ConfigManager, archive: ArchiveManager) -> No
 
     batch_queue = new_batch_queue()
     batch_queue.clear()
-    batch_queue.add_batch(failed)
+    batch_queue.add_batch(failed, allow_private=_allow_private_hosts(config))
     clear_failed_urls()
     dispatcher = QueueDispatcher(config=config, queue_manager=batch_queue, archive=archive)
     return await dispatcher.run()
@@ -1183,7 +1198,8 @@ async def interactive_mode():
 
             batch_queue = new_batch_queue()
             batch_queue.clear()
-            batch_queue.add_batch(extracted_urls, backend=forced_backend, options=inline_opts)
+            batch_queue.add_batch(extracted_urls, backend=forced_backend, options=inline_opts,
+                                  allow_private=_allow_private_hosts(config))
 
             dispatcher = QueueDispatcher(config=config, queue_manager=batch_queue, archive=archive)
             await dispatcher.run()
@@ -1423,7 +1439,8 @@ def main():
         archive = ArchiveManager(config.archive_db_path)
         batch_queue = new_batch_queue()
         batch_queue.clear()
-        batch_queue.add_batch(extracted_urls, backend=parsed_direct.backend, options=opts)
+        batch_queue.add_batch(extracted_urls, backend=parsed_direct.backend, options=opts,
+                              allow_private=_allow_private_hosts(config))
 
         dispatcher = QueueDispatcher(config=config, queue_manager=batch_queue, archive=archive)
         run_download(dispatcher.run(concurrency=parsed_direct.concurrency))
@@ -1639,7 +1656,8 @@ def main():
 
         batch_queue = new_batch_queue()
         batch_queue.clear()
-        batch_queue.add_batch(extracted_urls, backend=getattr(args, "backend", None), options=opts)
+        batch_queue.add_batch(extracted_urls, backend=getattr(args, "backend", None), options=opts,
+                              allow_private=_allow_private_hosts(config))
 
         dispatcher = QueueDispatcher(config=config, queue_manager=batch_queue, archive=archive)
         run_download(dispatcher.run(concurrency=getattr(args, "concurrency", None)))
@@ -1769,7 +1787,9 @@ def main():
                 file_names = ", ".join(Path(f).name for f in source_files)
                 print(f"\n{Style.tag('📄', 'BATCH FILE', Style.CYAN)} Read {Style.bold(str(len(extracted_urls)))} links from {Style.white(file_names)}")
 
-            added = target_queue.add_batch(extracted_urls, priority=args.priority, backend=args.backend)
+            config = ConfigManager()
+            added = target_queue.add_batch(extracted_urls, priority=args.priority, backend=args.backend,
+                                           allow_private=_allow_private_hosts(config))
             q_label = "batch queue" if getattr(args, "batch", False) else "download queue"
             print(f"\n{Style.tag('✅', 'QUEUE', Style.GREEN)} Added {Style.bold(str(len(added)))} item(s) to {q_label}:")
             for it in added[:8]:
@@ -1849,7 +1869,8 @@ def main():
         archive = ArchiveManager(config.archive_db_path)
         batch_queue = new_batch_queue()
         batch_queue.clear()
-        batch_queue.add_batch(extracted_urls, options=opts)
+        batch_queue.add_batch(extracted_urls, options=opts,
+                              allow_private=_allow_private_hosts(config))
 
         dispatcher = QueueDispatcher(config=config, queue_manager=batch_queue, archive=archive)
         run_download(dispatcher.run(concurrency=getattr(args, "concurrency", None)))

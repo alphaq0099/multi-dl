@@ -8,7 +8,8 @@
         "auto_detect_backend": true,
         "retry_failed_attempts": 3,
         "notifications": false,
-        "play_sound": false
+        "play_sound": false,
+        "min_free_space_mb": 500
     },
     "archive": {
         "enabled": true,
@@ -88,7 +89,8 @@
         "proxy": null,
         "rate_limit": null,
         "timeout": 30,
-        "user_agent": null
+        "user_agent": null,
+        "allow_private_hosts": false
     },
     "engine_limits": {
         "yt-dlp": 2,

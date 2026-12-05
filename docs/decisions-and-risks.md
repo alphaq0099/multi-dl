@@ -106,6 +106,19 @@ silent excepts 57, status writes 0, ruff 94).
 
 Verification: full suite **301 passed, 2 skipped**; ratchet OK.
 
+### Wave 6 (2026-12-06)
+- **GUI Stop:** cancels the active batch and requeues interrupted items; the UI shows
+  "Stopping…" and restores buttons when the dispatcher unwinds.
+- **URL guard:** only http/https/tg; loopback/private/link-local/reserved literals and
+  localhost names are blocked at ingestion. `network.allow_private_hosts` is the explicit
+  LAN opt-in. DNS-resolution and redirect residual documented in `core/url_guard.py`.
+- **Disk preflight:** `general.min_free_space_mb` (default 500, 0 disables) checked
+  off-loop before each task; low disk fails the item with a clear error.
+- **CI/ratchet:** per-file E402 exemptions for intentional late imports; ruff baseline
+  94 → 41.
+
+Verification: full suite **323 passed, 2 skipped**; ratchet OK.
+
 ## 2. Pure structural / DRY cleanups (behavior-preserving)
 
 ### Wave 1 (2026-12-05)

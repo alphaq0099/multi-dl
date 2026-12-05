@@ -8,6 +8,7 @@ multi-stream progress bars, and generates post-batch summary cards.
 import asyncio
 import inspect
 import logging
+import shutil
 from collections import Counter
 from pathlib import Path
 import time
@@ -43,6 +44,12 @@ class QueueDispatcher:
         self.archive = archive or ArchiveManager(self.config.archive_db_path)
         self.router = router or URLRouter.create_default(config=self.config)
         self._engine_semaphores = {}
+
+    def _allow_private_hosts(self) -> bool:
+        try:
+            return bool(self.config.get("network", "allow_private_hosts", False))
+        except Exception:
+            return False
 
     async def _download_with_limits(self, backend, task, callback):
         name = backend.name
@@ -141,6 +148,24 @@ class QueueDispatcher:
                 pass
 
         try:
+            # Global disk-space preflight: fail fast instead of filling the volume.
+            min_free_mb = self.config.get("general", "min_free_space_mb", 500)
+            try:
+                min_free_mb = int(min_free_mb)
+            except (TypeError, ValueError):
+                min_free_mb = 500
+            if min_free_mb > 0:
+                # disk_usage() requires an existing path on Windows; create the
+                # destination up front (backends would create it anyway).
+                await run_blocking(target_dir.mkdir, parents=True, exist_ok=True)
+                usage = await run_blocking(shutil.disk_usage, str(target_dir))
+                free_mb = usage.free / (1024 * 1024)
+                if free_mb < min_free_mb:
+                    raise DownloadFailedError(
+                        f"Insufficient disk space in {target_dir}: {free_mb:.0f} MB free, "
+                        f"{min_free_mb} MB required (general.min_free_space_mb)."
+                    )
+
             backend_instance = self.router.route(item.url, backend_override=item.backend)
             _progress_cb(DownloadProgress(phase='waiting', status_message=f'Waiting for {backend_instance.name} worker'))
             try:
@@ -254,7 +279,8 @@ class QueueDispatcher:
         # Batch link ingestion with pre-routing
         self._engine_semaphores = {}
         if urls:
-            await run_blocking(self.queue_manager.add_batch, urls, options=options)
+            await run_blocking(self.queue_manager.add_batch, urls, options=options,
+                               allow_private=self._allow_private_hosts())
 
         max_concurrent = concurrency or self.config.get("general", "concurrent_downloads", 3)
         max_concurrent = max(1, min(max_concurrent, 16))
@@ -520,7 +546,8 @@ class QueueDispatcher:
                 if new_urls:
                     for u in new_urls:
                         eng_name = URLRouter.detect_backend_name(u)
-                        await run_blocking(self.queue_manager.add, u, backend=eng_name)
+                        await run_blocking(self.queue_manager.add, u, backend=eng_name,
+                                           allow_private=self._allow_private_hosts())
 
                     q_pending = await run_blocking(self.queue_manager.count_remaining)
                     active_count = len(active_tasks)

@@ -120,6 +120,7 @@ from core.models import ArchiveEntry, TaskStatus
 from core.queue_manager import QueueManager
 from core.router import URLRouter
 from core.terminal import Style
+from core.url_guard import check_url
 from core.workers import run_blocking
 
 # --- Color Theme Palette ---
@@ -561,12 +562,32 @@ async def main(page: ft.Page):
         safe_update(active_downloads_column)
 
     # Download action trigger
+    def _allow_private_hosts() -> bool:
+        return bool(config.get("network", "allow_private_hosts", False))
+
+    def filter_safe_urls(urls: List[str]) -> List[str]:
+        """Drop unsafe schemes/hosts and tell the user why."""
+        allowed: List[str] = []
+        blocked: List[str] = []
+        for candidate in urls:
+            result = check_url(candidate, allow_private=_allow_private_hosts())
+            if result.ok:
+                allowed.append(candidate)
+            else:
+                blocked.append(result.reason)
+        if blocked:
+            logger.warning("Blocked %d unsafe URL(s): %s", len(blocked), blocked[:3])
+            show_toast(f"Blocked {len(blocked)} unsafe link(s): {blocked[0]}", is_error=True)
+        return allowed
+
     async def trigger_download(urls_to_download: Optional[List[str]] = None):
         nonlocal is_downloading
         if is_downloading:
             if urls_to_download:
-                await run_blocking(queue_manager.add_batch, urls_to_download)
-                show_toast(f"Added {len(urls_to_download)} links to the active queue.", is_success=True)
+                added = await run_blocking(queue_manager.add_batch, urls_to_download,
+                                           allow_private=_allow_private_hosts())
+                if added:
+                    show_toast(f"Added {len(added)} links to the active queue.", is_success=True)
             return
 
         if urls_to_download is not None and not urls_to_download:
@@ -587,7 +608,8 @@ async def main(page: ft.Page):
                 opts["resolution"] = resolution_dropdown.value
 
         download_now_btn.disabled = True
-        safe_update(download_now_btn)
+        stop_btn.disabled = False
+        safe_update(download_now_btn, stop_btn)
         count_desc = f"{len(urls_to_download)} URL(s)" if urls_to_download is not None else "queued items"
         show_toast(f"Starting transfer for {count_desc}...", is_success=True)
 
@@ -608,13 +630,17 @@ async def main(page: ft.Page):
                     is_success=(report.failed_count == 0),
                     is_error=(report.failed_count > 0 and report.succeeded_count == 0),
                 )
+            except asyncio.CancelledError:
+                show_toast("Batch stopped. Interrupted items were re-queued.", is_success=True)
+                raise
             except Exception as ex:
                 logger.error(f"Download execution error: {traceback.format_exc()}")
                 show_toast(f"Download error: {str(ex)}", is_error=True)
             finally:
                 is_downloading = False
                 download_now_btn.disabled = False
-                safe_update(download_now_btn)
+                stop_btn.disabled = True
+                safe_update(download_now_btn, stop_btn)
                 await update_queue_stats_ui()
                 await update_archive_table_ui()
                 if batch_finished and await run_blocking(queue_manager.count_remaining):
@@ -625,14 +651,14 @@ async def main(page: ft.Page):
         task.add_done_callback(active_download_tasks.discard)
 
     async def on_download_click(e):
-        urls = parse_input_urls(url_input.value or "")
+        urls = filter_safe_urls(parse_input_urls(url_input.value or ""))
         if not urls:
             show_toast("Please enter at least one media link.", is_error=True)
             return
         asyncio.create_task(trigger_download(urls))
 
     async def on_add_queue_click(e):
-        urls = parse_input_urls(url_input.value or "")
+        urls = filter_safe_urls(parse_input_urls(url_input.value or ""))
         if not urls:
             show_toast("Please enter at least one media link.", is_error=True)
             return
@@ -646,12 +672,22 @@ async def main(page: ft.Page):
         if resolution_dropdown.value and resolution_dropdown.value != "best":
             opts["resolution"] = resolution_dropdown.value
 
-        added = await run_blocking(queue_manager.add_batch, urls, options=opts)
+        added = await run_blocking(queue_manager.add_batch, urls, options=opts,
+                                   allow_private=_allow_private_hosts())
         show_toast(f"Enqueued {len(added)} URL(s) to Queue.", is_success=True)
         url_input.value = ""
         safe_update(url_input)
         update_detected_engines()
         await update_queue_stats_ui()
+
+    async def on_stop_click(e):
+        if not is_downloading:
+            return
+        stop_btn.disabled = True
+        safe_update(stop_btn)
+        show_toast("Stopping active downloads…", is_success=True)
+        for task in list(active_download_tasks):
+            task.cancel()
 
     def on_clear_input_click(e):
         url_input.value = ""
@@ -679,6 +715,18 @@ async def main(page: ft.Page):
             shape=ft.RoundedRectangleBorder(radius=8),
         ),
         on_click=on_download_click,
+    )
+
+    stop_btn = ft.OutlinedButton(
+        text="Stop",
+        icon=ft.Icons.STOP_CIRCLE_ROUNDED,
+        style=ft.ButtonStyle(
+            color=ACCENT_RED,
+            side=ft.BorderSide(1, ACCENT_RED),
+            shape=ft.RoundedRectangleBorder(radius=8),
+        ),
+        on_click=on_stop_click,
+        disabled=True,
     )
 
     add_queue_btn = ft.OutlinedButton(
@@ -742,6 +790,7 @@ async def main(page: ft.Page):
                             controls=[
                                 clear_input_btn,
                                 add_queue_btn,
+                                stop_btn,
                                 download_now_btn,
                             ],
                         ),
@@ -913,9 +962,10 @@ async def main(page: ft.Page):
         if not failed_links:
             show_toast("No failed links found in data/failed_links.txt.", is_error=True)
             return
-        await run_blocking(queue_manager.add_batch, failed_links)
+        added = await run_blocking(queue_manager.add_batch, failed_links,
+                                   allow_private=_allow_private_hosts())
         await update_queue_stats_ui()
-        show_toast(f"Re-enqueued {len(failed_links)} failed link(s).", is_success=True)
+        show_toast(f"Re-enqueued {len(added)} failed link(s).", is_success=True)
 
     async def on_clear_queue_click(e):
         await run_blocking(queue_manager.clear)
@@ -1371,6 +1421,9 @@ async def main(page: ft.Page):
     # Clipboard Auto-Watcher Task
     # ----------------------------------------------------
     def _on_watcher_urls(new_urls: List[str]) -> None:
+        new_urls = filter_safe_urls(new_urls)
+        if not new_urls:
+            return
         show_toast(f"Detected copied link: {new_urls[0]}", is_success=True)
         asyncio.create_task(trigger_download(new_urls))
 

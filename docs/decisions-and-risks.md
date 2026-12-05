@@ -75,6 +75,23 @@ plus three narrow follow-ups from the verification pass.
 
 Verification: full suite **279 passed, 2 skipped in 41.85s**.
 
+### Wave 4 (2026-12-05)
+- **Cyberdrop zero-file policy decided.** A clean exit (code 0, no engine error) with no new
+  files is now `SKIPPED` (already-complete/empty album), not a failure or failover. A
+  non-zero exit or detected `ERROR`/unsupported line still fails over to gallery-dl (when
+  eligible) or raises. Skip detection no longer depends on stdout wording.
+- **Fallback consolidated.** The three cyberdrop→gallery blocks (not installed, zero-file
+  error, partial failure) share one `_failover_to_gallery` helper with consistent guards,
+  task construction, and `_is_failover` marking. Direct-API behavior is retained.
+- **Cancellation audit.** TeraBox already honors a cooperative `cancel_event` in both
+  resolve and download loops; yt-dlp/gallery/cyberdrop were already covered. No code
+  change needed; the unbounded join remains deliberate (join-before-release invariant).
+- **Claim ownership regression.** Added a test that `release_claim` refuses a live foreign
+  PID and requeues only this process's claim.
+
+Verification: full suite **298 passed, 2 skipped in 53.89s**; ratchet OK (Any 125,
+silent excepts 57, status writes 0, ruff 94).
+
 ## 2. Pure structural / DRY cleanups (behavior-preserving)
 
 ### Wave 1 (2026-12-05)
@@ -101,31 +118,30 @@ Verification: full suite **279 passed, 2 skipped in 41.85s**.
 Verification: full suite **296 passed, 2 skipped in 50.19s**; ratchet baseline
 tightened to Any 125 / silent excepts 57 / direct status writes 0 / ruff 94 (from 108).
 
-Planned (Wave 4):
-- Delete 5 backend-level failover branches (needs explicit sign-off) or keep behind a
-  typed direct-API option.
-- Bounded worker join (needs per-run ownership redesign).
-- Remaining GUI render polish; optional TLA+/Lean artifacts.
+Remaining after Wave 4:
+- Bounded worker join (needs per-run ownership redesign; all engines now cancel
+  cooperatively, so this is a shutdown-watchdog concern, not a stop-path one).
+- Remaining GUI polish; optional TLA+/Lean artifacts (see audit §8).
 
 ## 3. Ambiguous behavior changes / deferred (need sign-off)
 
-| Item | Question | Default proposal | Status |
-|------|----------|------------------|--------|
+| Item | Question | Decision | Status |
+|------|----------|----------|--------|
 | Unknown persisted queue status | Boot with item `FAILED` (recoverable) vs fail-loud `ConfigError` | Tolerant load + visible error | done (Wave 2) |
-| `TaskStatus.PAUSED` | Implement pause/resume vs remove enum value | Remove (never assigned) | done (Wave 2) |
-| Cyberdrop zero-files policy (user WIP diff) | Failover/raise on any zero-file run vs treat as `SKIPPED` unless non-zero exit | Keep behavior but add dispatcher-level test + structured skip detection | open |
-| Backend-level failover | Delete (dispatcher is the only live path) vs keep as explicit direct-API feature | Delete dead branches; add typed direct-API option only if needed | open |
-| CI workflow + formal toolchain | Add `.github/workflows` (pytest/ruff, later TLA+/Lean) | Add Windows CI after approval | open |
-| GUI interactive prompts | Disable credential `input()` in GUI/worker contexts | Disable + actionable setup error | done (Wave 3: `Style.set_interactive(False)` in GUI) |
+| `TaskStatus.PAUSED` | Implement pause/resume vs remove enum value | Removed (never assigned) | done (Wave 2) |
+| Cyberdrop zero-files policy | Failover/raise on any zero-file run vs treat as `SKIPPED` unless non-zero exit | Clean exit + no files → `SKIPPED`; engine error → failover/failure | done (Wave 4) |
+| Backend-level failover | Delete (dispatcher is the only live path) vs keep as explicit direct-API feature | Keep behavior, but consolidate three cyberdrop blocks into one helper; dispatcher remains the live owner | done (Wave 4) |
+| CI workflow + formal toolchain | Add `.github/workflows` (pytest/ruff, later TLA+/Lean) | Windows CI added; formal artifacts still optional | done (workflow added; first remote run pending) |
+| GUI interactive prompts | Disable credential `input()` in GUI/worker contexts | Disabled + actionable setup error | done (Wave 3) |
 | `domain_limits.max_per_domain` | Schema default 1 vs local `config.json` 3; same-host cyberdrop tasks serialize on the destination lock while holding scheduler slots | Document lock behavior; consider counting lock wait as blocked | open |
 
 ### Deferred from Wave 1 review
 | Item | Why deferred | Proposal |
 |------|--------------|----------|
-| GUI stats/archive renders still do sync queue/SQLite reads (`update_queue_stats_ui`, `update_archive_table_ui`) | Lower-frequency UI paths; handlers now off-loop | Wave 3: async render pass or cached snapshots |
-| Thread-pool sharing between downloads and state I/O | Default executor is shared; no starvation observed at current limits | Wave 3: dedicated 1-2 thread executor for queue/archive if profiling shows contention |
-| Backend-level failover branches (cyberdrop ×3, gallery ×2) | Explicitly supported direct-API behavior; dead under the dispatcher | Wave 3: delete and retarget tests at the dispatcher, or keep behind a typed option |
-| Bounded worker join in `run_blocking` | Force-abandon would break the join-before-release lock invariant | Needs a per-backend cancellation/ownership redesign; anypic now cancels cooperatively |
+| GUI stats/archive renders still do sync queue/SQLite reads | Lower-frequency UI paths | done in Wave 3 (async + generation guard) |
+| Thread-pool sharing between downloads and state I/O | Default executor is shared; no starvation observed at current limits | Wave 5: dedicated 1-2 thread executor if profiling shows contention |
+| Backend-level failover branches | Kept as explicit direct-API behavior | done in Wave 4 (consolidated into one helper) |
+| Bounded worker join in `run_blocking` | Force-abandon would break the join-before-release lock invariant | Wave 5: shutdown watchdog + per-backend cancellation audit (all engines now cooperative) |
 | GUI settings while a watcher-triggered download starts | Fixed with a post-await `is_downloading` re-check + "restart to apply" toast | done in Wave 1; keep test coverage if handler logic grows |
 
 ## 4. Refuted during audit (do not re-flag)

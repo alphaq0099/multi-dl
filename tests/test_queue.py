@@ -501,3 +501,24 @@ def test_queue_get_pending_items(temp_queue_file):
     assert len(limited) == 1
     assert limited[0].id == i2.id
 
+def test_release_claim_only_acts_for_this_process(tmp_path, monkeypatch):
+    import json
+
+    queue = QueueManager(tmp_path / "queue.json")
+    item = queue.add("https://example.com/a.mp4", backend="yt-dlp")
+    assert queue.mark_status(item.id, TaskStatus.DOWNLOADING)
+
+    # Pretend the persisted claim belongs to a live foreign process.
+    monkeypatch.setattr("core.queue_manager.process_alive", lambda pid: True)
+    data = json.loads(queue.queue_file.read_text(encoding="utf-8"))
+    data[0]["owner_pid"] = 999999
+    queue.queue_file.write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr("core.queue_manager.os.getpid", lambda: 12345)
+
+    assert queue.release_claim(item.id) is False
+    assert queue.get_item(item.id).status == TaskStatus.DOWNLOADING
+
+    # The same item released by its real owner is requeued.
+    monkeypatch.setattr("core.queue_manager.os.getpid", lambda: 999999)
+    assert queue.release_claim(item.id) is True
+    assert queue.get_item(item.id).status == TaskStatus.QUEUED

@@ -300,7 +300,7 @@ async def test_cyberdrop_partial_failure_triggers_gallerydl_failover(monkeypatch
 
 
 @pytest.mark.asyncio
-async def test_cyberdrop_zero_files_triggers_gallerydl_failover(monkeypatch, tmp_path):
+async def test_cyberdrop_zero_files_clean_exit_is_skipped(monkeypatch, tmp_path):
     backend = CyberdropDlBackend({"enable_failover_to_gallerydl": True})
     task = DownloadTask(
         url="https://hotpic.cc/album/sample123",
@@ -321,13 +321,47 @@ async def test_cyberdrop_zero_files_triggers_gallerydl_failover(monkeypatch, tmp
 
     mock_gdl_instance = MagicMock()
     mock_gdl_instance.can_handle.return_value = True
+    mock_gdl_instance.download = AsyncMock()
+
+    with patch("backends.gallerydl_backend.GalleryDlBackend", return_value=mock_gdl_instance):
+        result = await backend.download(task)
+
+    # A clean exit with no new files is an already-complete/empty album, not a failure.
+    assert result.backend == "cyberdrop-dl"
+    assert result.metadata["all_skipped"] is True
+    mock_gdl_instance.download.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_cyberdrop_zero_files_with_error_triggers_gallerydl_failover(monkeypatch, tmp_path):
+    backend = CyberdropDlBackend({"enable_failover_to_gallerydl": True})
+    task = DownloadTask(
+        url="https://hotpic.cc/album/sample123",
+        backend="cyberdrop-dl",
+        output_dir=str(tmp_path),
+    )
+
+    mock_proc = MagicMock()
+    mock_proc.returncode = 1
+    mock_proc.stdout.readline = AsyncMock(side_effect=[
+        b"INFO Scraping https://hotpic.cc/album/sample123\n",
+        b"ERROR Download failed: locker unavailable\n",
+        b"",
+    ])
+    mock_proc.wait = AsyncMock()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=mock_proc))
+
+    mock_gdl_instance = MagicMock()
+    mock_gdl_instance.can_handle.return_value = True
     mock_entry = MagicMock(file_path=str(tmp_path / "fallback.mp4"), backend="gallery-dl")
     mock_gdl_instance.download = AsyncMock(return_value=mock_entry)
 
     with patch("backends.gallerydl_backend.GalleryDlBackend", return_value=mock_gdl_instance):
         result = await backend.download(task)
-        assert result.backend == "gallery-dl"
-        mock_gdl_instance.download.assert_called_once()
+
+    assert result.backend == "gallery-dl"
+    mock_gdl_instance.download.assert_called_once()
 
 
 def test_clean_cyberdrop_error():

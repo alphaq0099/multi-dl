@@ -468,10 +468,24 @@ and an already-running Playwright render remain bounded by their own timeouts.
   baseline (`Any`, silent excepts, direct status writes, ruff count), and Hypothesis
   property tests for status/failover/error-cleaner/path invariants.
 
-Verification: full suite **296 passed, 2 skipped in 50.19s**; ratchet gate passes
-(Any 125, silent excepts 57, direct status writes 0, ruff 94 — down from 108). The
-4 PEP 701 f-strings were rewritten and `ruff --target-version py310 --select E9`
-passes, so the 3.10 CI pin is consistent with the code.
+Verification: full suite **298 passed, 2 skipped in 53.89s**; ratchet gate passes
+(Any 125, silent excepts 57, status writes 0, ruff 94). The 4 PEP 701 f-strings were
+rewritten and `ruff --target-version py310 --select E9` passes, so the 3.10 CI pin is
+consistent with the code.
+
+### Wave 4 outcome (2026-12-05)
+
+- **Cyberdrop zero-file outcome:** clean exit + no files → `SKIPPED`; engine error →
+  failover/failure. This removes the failure mode where a fully-downloaded album with a
+  stray `ERROR` line was reported failed.
+- **Fallback DRY:** the three cyberdrop→gallery blocks share one helper with consistent
+  guards; direct-API behavior retained.
+- **Cancellation audit:** TeraBox's cooperative cancel checks were already present;
+  all engines now cancel cooperatively. The unbounded join stays deliberate.
+- **Claim ownership:** regression test proves `release_claim` ignores a live foreign PID.
+
+Verification: **298 passed, 2 skipped**; ratchet OK. First remote CI run is the remaining
+validation step.
 
 ### Explicit non-goals
 - No directory renames, no over-abstraction of semantically different backends (e.g.

@@ -89,7 +89,7 @@ Verification: full suite **279 passed, 2 skipped in 41.85s**.
 - **Claim ownership regression.** Added a test that `release_claim` refuses a live foreign
   PID and requeues only this process's claim.
 
-Verification: full suite **298 passed, 2 skipped in 53.89s**; ratchet OK (Any 125,
+Verification: full suite **299 passed, 2 skipped in 57.97s**; ratchet OK (Any 125,
 silent excepts 57, status writes 0, ruff 94).
 
 ## 2. Pure structural / DRY cleanups (behavior-preserving)

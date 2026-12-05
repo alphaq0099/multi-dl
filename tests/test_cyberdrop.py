@@ -11,6 +11,12 @@ from core.models import DownloadTask, MediaType
 from core.router import URLRouter
 
 
+@pytest.fixture(autouse=True)
+def _assume_cyberdrop_installed(monkeypatch):
+    """Tests mock the subprocess; do not depend on a host-wide cyberdrop-dl install."""
+    monkeypatch.setattr(CyberdropDlBackend, "is_installed", lambda self: True)
+
+
 def test_cyberdrop_can_handle():
     backend = CyberdropDlBackend()
 
@@ -259,6 +265,28 @@ def test_router_gallerydl_primary_lockers():
     # Non-gallerydl hosts should route to cyberdrop-dl
     assert router.route("https://saint.to/video/123").name == "cyberdrop-dl"
     assert router.route("https://mega.nz/file/123#abc").name == "cyberdrop-dl"
+
+
+@pytest.mark.asyncio
+async def test_cyberdrop_not_installed_fails_over(monkeypatch, tmp_path):
+    monkeypatch.setattr(CyberdropDlBackend, "is_installed", lambda self: False)
+    backend = CyberdropDlBackend({"enable_failover_to_gallerydl": True})
+    task = DownloadTask(
+        url="https://pixeldrain.com/u/sample",
+        backend="cyberdrop-dl",
+        output_dir=str(tmp_path),
+    )
+
+    mock_entry = MagicMock(file_path=str(tmp_path / "fallback.mp4"), backend="gallery-dl")
+    mock_gdl_instance = MagicMock()
+    mock_gdl_instance.can_handle.return_value = True
+    mock_gdl_instance.download = AsyncMock(return_value=mock_entry)
+
+    with patch("backends.gallerydl_backend.GalleryDlBackend", return_value=mock_gdl_instance):
+        result = await backend.download(task)
+
+    assert result.backend == "gallery-dl"
+    mock_gdl_instance.download.assert_called_once()
 
 
 @pytest.mark.asyncio

@@ -468,7 +468,7 @@ and an already-running Playwright render remain bounded by their own timeouts.
   baseline (`Any`, silent excepts, direct status writes, ruff count), and Hypothesis
   property tests for status/failover/error-cleaner/path invariants.
 
-Verification: full suite **298 passed, 2 skipped in 53.89s**; ratchet gate passes
+Verification: full suite **299 passed, 2 skipped in 57.97s**; ratchet gate passes
 (Any 125, silent excepts 57, status writes 0, ruff 94). The 4 PEP 701 f-strings were
 rewritten and `ruff --target-version py310 --select E9` passes, so the 3.10 CI pin is
 consistent with the code.

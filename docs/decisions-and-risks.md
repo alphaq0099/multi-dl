@@ -131,7 +131,7 @@ Remaining after Wave 4:
 | `TaskStatus.PAUSED` | Implement pause/resume vs remove enum value | Removed (never assigned) | done (Wave 2) |
 | Cyberdrop zero-files policy | Failover/raise on any zero-file run vs treat as `SKIPPED` unless non-zero exit | Clean exit + no files → `SKIPPED`; engine error → failover/failure | done (Wave 4) |
 | Backend-level failover | Delete (dispatcher is the only live path) vs keep as explicit direct-API feature | Keep behavior, but consolidate three cyberdrop blocks into one helper; dispatcher remains the live owner | done (Wave 4) |
-| CI workflow + formal toolchain | Add `.github/workflows` (pytest/ruff, later TLA+/Lean) | Windows CI added; formal artifacts still optional | done (workflow added; first remote run pending) |
+| CI workflow + formal toolchain | Add `.github/workflows` (pytest/ruff, later TLA+/Lean) | Windows CI added; formal artifacts still optional | done (green on Python 3.10, run 47548865175) |
 | GUI interactive prompts | Disable credential `input()` in GUI/worker contexts | Disabled + actionable setup error | done (Wave 3) |
 | `domain_limits.max_per_domain` | Schema default 1 vs local `config.json` 3; same-host cyberdrop tasks serialize on the destination lock while holding scheduler slots | Document lock behavior; consider counting lock wait as blocked | open |
 

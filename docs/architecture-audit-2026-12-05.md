@@ -484,8 +484,8 @@ consistent with the code.
   all engines now cancel cooperatively. The unbounded join stays deliberate.
 - **Claim ownership:** regression test proves `release_claim` ignores a live foreign PID.
 
-Verification: **298 passed, 2 skipped**; ratchet OK. First remote CI run is the remaining
-validation step.
+Verification: **299 passed, 2 skipped** in the local suite; ratchet OK. CI is green on
+Python 3.10 (Windows, run 47548865175).
 
 ### Explicit non-goals
 - No directory renames, no over-abstraction of semantically different backends (e.g.

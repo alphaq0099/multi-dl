@@ -142,6 +142,8 @@ class ConfigManager:
             "fallback_browser_cookies": "firefox",
             "sleep_request": 0.0,
             "retries": 3,
+            "enable_failover_to_cyberdrop": True,
+            "enable_failover_to_ytdlp": True,
             "config_file": "configs/gallery-dl.json",
         },
         "telegram_dl": {

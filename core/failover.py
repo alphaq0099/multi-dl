@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any, Mapping, Optional
 
 FAILOVER_CHAIN = {
-    "gallery-dl": ("cyberdrop-dl", "anypic-dl"),
+    "gallery-dl": ("cyberdrop-dl", "yt-dlp", "anypic-dl"),
     "cyberdrop-dl": ("gallery-dl", "anypic-dl"),
     "yt-dlp": ("anypic-dl",),
     "anypic-dl": ("yt-dlp",),
@@ -20,6 +20,7 @@ FAILOVER_SETTINGS = {
     "cyberdrop-dl": "enable_failover_to_cyberdrop",
     "gallery-dl": "enable_failover_to_gallerydl",
     "anypic-dl": "enable_failover_to_anypic",
+    "yt-dlp": "enable_failover_to_ytdlp",
 }
 
 

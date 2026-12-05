@@ -119,6 +119,23 @@ Verification: full suite **301 passed, 2 skipped**; ratchet OK.
 
 Verification: full suite **323 passed, 2 skipped**; ratchet OK.
 
+### Wave 7 (2026-12-06): reddit media-redirect fix
+A real-world report: `reddit.com/media?url=<i.redd.it …>` failed with
+"gallery-dl returned status code: 4". Root causes and fixes:
+- **Unwrap redirect pages** (`core/url_unwrap.py`): `reddit.com/media?url=…` is an
+  interstitial, not an extractor URL. Ingestion now stores the embedded media URL
+  (queue, CLI, GUI, watcher) and the embedded target still passes the URL guard.
+- **gallery-dl exit codes explained**: exit 4 is `ExtractionError` (not "unsupported
+  URL", which is 64). Errors now read "gallery-dl failed (exit 4: extraction failed…)".
+- **Auth-cookie retry was dead code**: it triggered on exit 20, which gallery-dl never
+  returns. It now triggers on 8 (bot challenge) and 16 (authentication/authorization).
+- **Failover widened**: gallery-dl's chain is now cyberdrop → **yt-dlp** → anypic
+  (`enable_failover_to_ytdlp`, default on), so media pages yt-dlp can extract are
+  covered when gallery-dl cannot.
+- Verified live: the reported URL now downloads (90.6 KB, `downloads/gallery-dl/reddit/`).
+
+Verification: full suite **329 passed, 2 skipped**; ratchet OK.
+
 ## 2. Pure structural / DRY cleanups (behavior-preserving)
 
 ### Wave 1 (2026-12-05)

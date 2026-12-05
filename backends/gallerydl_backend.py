@@ -28,6 +28,22 @@ from core.gallery_process import run_gallery_process
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _active_trackers = threading.local()
 
+# gallery-dl exit codes (gallery_dl.exception.*: base classes carry the code).
+_GALLERY_STATUS_TEXT = {
+    1: "unspecified error",
+    4: "extraction failed (no media found or the site blocked the request)",
+    8: "bot challenge (try cookies or a proxy)",
+    16: "authentication required",
+    32: "configuration/input error",
+    64: "unsupported URL",
+}
+_GALLERY_AUTH_STATUS = (8, 16)  # ChallengeError / Authentication+Authorization
+
+
+def describe_gallery_status(status_code: int) -> str:
+    """Human-readable meaning of a gallery-dl exit status."""
+    return _GALLERY_STATUS_TEXT.get(status_code, "unknown error")
+
 
 class _GalleryDlLogHandler(logging.Handler):
     """Formats gallery-dl and network library logs into the slot's verbose status tag."""
@@ -815,7 +831,7 @@ class GalleryDlBackend(BaseBackend):
 
         try:
             status_code = await run_blocking(self._isolated_run, _run_download, cancel_event=cancel_event)
-            if status_code == 20:  # ERROR_AUTHENTICATION in gallery-dl
+            if status_code in _GALLERY_AUTH_STATUS:  # bot challenge or credentials needed
                 fallback_browser = self.config.get("fallback_browser_cookies", "firefox")
                 if not cookies_browser and fallback_browser:
                     auth_msg = f"AUTH: Retrying with {fallback_browser} cookies"
@@ -829,7 +845,8 @@ class GalleryDlBackend(BaseBackend):
             if tracker:
                 tracker.finish()
             if status_code != 0:
-                raise DownloadFailedError(f"gallery-dl returned status code: {status_code}")
+                raise DownloadFailedError(
+                    f"gallery-dl failed (exit {status_code}: {describe_gallery_status(status_code)})")
         except Exception as e:
             if tracker:
                 tracker.finish()
@@ -848,7 +865,8 @@ class GalleryDlBackend(BaseBackend):
                     if status_code == 0:
                         e = None
                     else:
-                        raise DownloadFailedError(f"gallery-dl returned status code: {status_code}")
+                        raise DownloadFailedError(
+                            f"gallery-dl failed (exit {status_code}: {describe_gallery_status(status_code)})")
                 except Exception as retry_err:
                     e = retry_err
 

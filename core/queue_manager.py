@@ -20,6 +20,7 @@ from core.router import URLRouter
 from core.exceptions import ConfigError
 from core.storage import atomic_json_write, file_lock, process_alive
 from core.url_guard import check_url
+from core.url_unwrap import unwrap_media_url
 from core import settings, status as status_owner
 
 logger = logging.getLogger(__name__)
@@ -72,7 +73,7 @@ class QueueManager:
         allow_private: bool = False,
     ) -> Optional[QueueItem]:
         """Add a single URL, rejecting unsafe schemes/hosts. Returns None if blocked."""
-        clean_url = str(url).strip()
+        clean_url = unwrap_media_url(str(url).strip())
         check = check_url(clean_url, allow_private=allow_private)
         if not check.ok:
             logger.warning("Rejected queue URL %s: %s", clean_url, check.reason)
@@ -103,7 +104,7 @@ class QueueManager:
         """Add a collection of URLs, skipping blank/comment and unsafe entries."""
         added = []
         for url in urls:
-            clean_url = str(url).strip()
+            clean_url = unwrap_media_url(str(url).strip())
             if not clean_url or clean_url.startswith("#"):
                 continue
             check = check_url(clean_url, allow_private=allow_private)

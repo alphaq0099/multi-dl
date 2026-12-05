@@ -42,6 +42,20 @@ def test_disabled_and_unwilling_candidates_are_skipped():
     assert chosen is backends["anypic-dl"]
 
 
+def test_gallery_chain_prefers_cyberdrop_then_ytdlp_then_anypic():
+    backends = {name: _backend(name) for name in ("cyberdrop-dl", "yt-dlp", "anypic-dl")}
+    url = "https://example.com/a"
+
+    assert choose_failover("gallery-dl", url, backends, {}) is backends["cyberdrop-dl"]
+    assert choose_failover(
+        "gallery-dl", url, backends, {"enable_failover_to_cyberdrop": False}
+    ) is backends["yt-dlp"]
+    assert choose_failover(
+        "gallery-dl", url, backends,
+        {"enable_failover_to_cyberdrop": False, "enable_failover_to_ytdlp": False},
+    ) is backends["anypic-dl"]
+
+
 def test_no_chain_when_already_failed_over_or_unknown_engine():
     backends = {"anypic-dl": _backend("anypic-dl")}
     assert choose_failover(

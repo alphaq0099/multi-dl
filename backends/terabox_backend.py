@@ -9,8 +9,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
-import sys
 import time
 import threading
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -29,6 +27,7 @@ from core.storage import file_lock, atomic_json_write
 from core.exceptions import ConfigError
 from core.workers import run_blocking
 from core.archive import ArchiveManager
+from core.batch_render import DualLineBatchTracker
 from core.terminal import Style, format_bytes
 
 APP_ID = "250528"
@@ -82,169 +81,18 @@ def _default_modular_config_path() -> Path:
     return Path(__file__).resolve().parent.parent / 'configs' / 'terabox-dl.json'
 
 
-def _detect_media_type(filename: str) -> MediaType:
-    ext = Path(filename).suffix.lower()
-    if ext in (".mp4", ".mkv", ".webm", ".avi", ".mov", ".flv", ".wmv", ".m4v"):
-        return MediaType.VIDEO
-    if ext in (".mp3", ".flac", ".wav", ".m4a", ".aac", ".ogg", ".opus"):
-        return MediaType.AUDIO
-    if ext in (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg"):
-        return MediaType.IMAGE
-    if ext in (".pdf", ".zip", ".rar", ".7z", ".tar", ".gz", ".txt", ".epub"):
-        return MediaType.DOCUMENT
-    return MediaType.UNKNOWN
+from core.media import detect_media_type as _detect_media_type
 
 
-class _TeraboxBatchTracker:
+class _TeraboxBatchTracker(DualLineBatchTracker):
     """
     Renders an in-place dual progress bar for multi-file TeraBox shares:
-    Line 1 (Top): Batch progress (e.g. 2/5 files • 85.30 MB ( 40.0%))
+    Line 1 (Top): Batch progress (e.g. 2/5 files . 85.30 MB ( 40.0%))
     Line 2 (Bottom): Active file progress (speed, ETA, sizes, filename)
-    Strictly budgets visible columns to prevent terminal line-wrapping cascades.
+    Layout lives in core.batch_render.DualLineBatchTracker.
     """
 
-    def __init__(self, total_files: int, total_batch_bytes: int = 0):
-        self.total_files: int = total_files
-        self.completed_count: int = 0
-        self.skipped_count: int = 0
-        self.total_batch_bytes: int = total_batch_bytes
-        self._file_bytes: Dict[str, int] = {}
-
-        self.current_filename: str = ""
-        self.current_downloaded: int = 0
-        self.current_total: Optional[int] = None
-        self.current_speed: Optional[float] = None
-        self.current_eta: Optional[int] = None
-
-        self._lines_printed: int = 0
-        self._is_tty: bool = sys.stdout.isatty() if hasattr(sys.stdout, "isatty") else True
-
-    @staticmethod
-    def _visible_len(s: str) -> int:
-        clean = re.sub(r'\033\[[0-9;]*[a-zA-Z]', '', s)
-        extra = sum(1 for ch in clean if ord(ch) > 0x1F000 or ch in "🖼📥📦🎬📁🚀⚠️❌✅•")
-        return len(clean) + extra
-
-    def update_file(
-        self,
-        filename: str,
-        downloaded: int,
-        total: Optional[int],
-        speed: Optional[float],
-        eta: Optional[int],
-    ) -> None:
-        self.current_filename = filename
-        self.current_downloaded = downloaded
-        self.current_total = total
-        self.current_speed = speed
-        self.current_eta = eta
-        self._file_bytes[filename] = downloaded
-        self._render()
-
-    def finish_file(self, filename: str, final_size: int, skipped: bool = False) -> None:
-        self.completed_count += 1
-        if skipped:
-            self.skipped_count += 1
-        self._file_bytes[filename] = final_size
-        self._render()
-
-    def finish(self) -> None:
-        self._render(done=True)
-
-    def _render(self, done: bool = False) -> None:
-        term_width = shutil.get_terminal_size((80, 24)).columns
-        max_width = max(40, term_width - 2)
-        bar_w = 8 if max_width < 75 else 16
-
-        # --- Line 1: Batch Progress ---
-        if self.total_files > 0:
-            batch_pct = (self.completed_count / self.total_files) * 100.0
-            batch_pct_text = f"{batch_pct:5.1f}%"
-            batch_bar = Style.progress_bar(batch_pct, width=bar_w)
-            batch_count = f"{self.completed_count}/{self.total_files} files"
-        else:
-            batch_pct = None
-            batch_pct_text = "  --% "
-            batch_bar = Style.progress_bar(None, width=bar_w)
-            batch_count = f"{self.completed_count} files"
-
-        current_total_bytes = sum(self._file_bytes.values())
-        if current_total_bytes > 0:
-            size_color = Style.GREEN if (batch_pct is not None and batch_pct >= 100.0) else Style.WHITE
-            size_str = f" {Style.dim('•')} {size_color}{format_bytes(current_total_bytes)}{Style.RESET}"
-        else:
-            size_str = ""
-
-        batch_color = Style.GREEN if (batch_pct is not None and batch_pct >= 100.0) else Style.MAGENTA
-        tag_batch = Style.tag("🖼️", "BATCH", batch_color)
-        pct_color = Style.GREEN if (batch_pct is not None and batch_pct >= 100.0) else Style.CYAN
-        skip_notice = f" {Style.dim(f'[{self.skipped_count} skipped]')}" if self.skipped_count else ""
-
-        base_line1 = f"{tag_batch} {batch_bar} {Style.white(batch_count)}"
-        pct_part = f" {Style.dim('(')}{pct_color}{batch_pct_text}{Style.RESET}{Style.dim(')')}"
-
-        line1 = f"{base_line1}{size_str}{pct_part}{skip_notice}"
-        if self._visible_len(line1) > max_width:
-            line1 = f"{base_line1}{size_str}{pct_part}"
-            if self._visible_len(line1) > max_width:
-                line1 = f"{base_line1}{pct_part}"
-
-        # --- Line 2: Active File Progress ---
-        if self.current_total and self.current_total > 0:
-            file_pct = (self.current_downloaded / self.current_total) * 100.0
-            file_pct_text = f"{file_pct:5.1f}%"
-            file_bar = Style.progress_bar(file_pct, width=bar_w)
-            file_sizes = f"{format_bytes(self.current_downloaded)} / {format_bytes(self.current_total)}"
-        else:
-            file_pct = None
-            file_pct_text = "  --% "
-            file_bar = Style.progress_bar(None, width=bar_w)
-            file_sizes = f"{format_bytes(self.current_downloaded)} / ??"
-
-        file_color = Style.GREEN if (file_pct is not None and file_pct >= 100.0) else Style.CYAN
-        tag_file = Style.tag("📥", file_pct_text, file_color)
-        speed_str = f"{format_bytes(int(self.current_speed))}/s" if self.current_speed else "--/s"
-        speed_part = f" {Style.dim('@')} {Style.speed(speed_str)}"
-
-        eta_part = ""
-        if self.current_eta and self.current_eta > 0 and (file_pct is None or file_pct < 100.0):
-            eta_m, eta_s = divmod(int(self.current_eta), 60)
-            eta_part = f" {Style.dim('ETA')} {Style.yellow(f'{eta_m:02d}:{eta_s:02d}')}"
-
-        prefix = f"{tag_file} {file_bar} {Style.white(file_sizes)}{speed_part}"
-        prefix_vis = self._visible_len(prefix)
-
-        if eta_part and (prefix_vis + self._visible_len(eta_part) + 12 <= max_width):
-            prefix += eta_part
-            prefix_vis = self._visible_len(prefix)
-
-        fname = self.current_filename or "..."
-        avail_fname = max_width - prefix_vis - 3
-        if avail_fname >= 6:
-            if len(fname) > avail_fname:
-                fname_display = fname[:avail_fname - 3] + "..."
-            else:
-                fname_display = fname
-            fname_part = f" {Style.dim('[')}{Style.white(fname_display)}{Style.dim(']')}"
-            line2 = f"{prefix}{fname_part}"
-        else:
-            line2 = prefix
-
-        if self._is_tty:
-            if self._lines_printed == 0:
-                sys.stdout.write(f"\r\033[K{line1}\n\r\033[K{line2}")
-                self._lines_printed = 2
-            else:
-                sys.stdout.write(f"\033[A\r\033[K{line1}\n\r\033[K{line2}")
-
-            if done:
-                sys.stdout.write("\n")
-                self._lines_printed = 0
-            sys.stdout.flush()
-        else:
-            if done:
-                sys.stdout.write(f"{line1}\n")
-                sys.stdout.flush()
+    BATCH_COLOR = Style.MAGENTA
 
 
 class TeraboxDlBackend(BaseBackend):
@@ -464,7 +312,7 @@ class TeraboxDlBackend(BaseBackend):
         print(f"{Style.dim('   How to get your ndus cookie:')}")
         print(f"{Style.dim('   1. Log into https://www.terabox.com (or 1024tera.com) in your web browser.')}")
         print(f"{Style.dim('   2. Open Developer Tools (F12) -> Application / Storage -> Cookies -> terabox.com.')}")
-        print(f"{Style.dim('   3. Locate the cookie named \"ndus\" and copy its Value.')}")
+        print(Style.dim('   3. Locate the cookie named "ndus" and copy its Value.'))
 
         prompt_label = "Enter TeraBox ndus cookie"
         if existing:
@@ -477,8 +325,9 @@ class TeraboxDlBackend(BaseBackend):
                 break
             if self._looks_like_ndus(val):
                 break
-            print(f"   {Style.yellow('That value looks too short to be a real ndus cookie '
-                                f'({len(val)} chars; expected 40+). Try copying the full value.')}")
+            short_msg = ('That value looks too short to be a real ndus cookie '
+                         f'({len(val)} chars; expected 40+). Try copying the full value.')
+            print(f"   {Style.yellow(short_msg)}")
             val = ""
         if not val:
             if existing:

@@ -119,6 +119,7 @@ from core.gui_tracker import GuiMultiBarTracker, format_bytes, format_dual_bytes
 from core.models import ArchiveEntry, TaskStatus
 from core.queue_manager import QueueManager
 from core.router import URLRouter
+from core.terminal import Style
 from core.workers import run_blocking
 
 # --- Color Theme Palette ---
@@ -167,6 +168,9 @@ def open_in_file_manager(target_path: Path):
 
 async def main(page: ft.Page):
     logger.info("Initializing MULTI_DOWNLOADER GUI...")
+    # The desktop app has no usable console for credential prompts; backends must
+    # raise actionable errors instead of blocking on input() in a hidden console.
+    Style.set_interactive(False)
 
     # --- Page & Window Configuration ---
     page.title = "MULTI_DOWNLOADER — Universal Media & File Downloader (v4.7.0)"
@@ -249,7 +253,7 @@ async def main(page: ft.Page):
         nonlocal ui_update_pending
         try:
             update_active_downloads_ui()
-            update_queue_stats_ui()
+            await update_queue_stats_ui()
         finally:
             ui_update_pending = False
 
@@ -611,9 +615,9 @@ async def main(page: ft.Page):
                 is_downloading = False
                 download_now_btn.disabled = False
                 safe_update(download_now_btn)
-                update_queue_stats_ui()
-                update_archive_table_ui()
-                if batch_finished and queue_manager.count_remaining():
+                await update_queue_stats_ui()
+                await update_archive_table_ui()
+                if batch_finished and await run_blocking(queue_manager.count_remaining):
                     asyncio.create_task(trigger_download(None))
 
         task = asyncio.create_task(_run_task())
@@ -647,7 +651,7 @@ async def main(page: ft.Page):
         url_input.value = ""
         safe_update(url_input)
         update_detected_engines()
-        update_queue_stats_ui()
+        await update_queue_stats_ui()
 
     def on_clear_input_click(e):
         url_input.value = ""
@@ -808,8 +812,8 @@ async def main(page: ft.Page):
 
     queue_list_column = ft.Column(spacing=8, scroll=ft.ScrollMode.AUTO, expand=True)
 
-    def update_queue_stats_ui():
-        items = queue_manager.list_all()
+    async def update_queue_stats_ui():
+        items = await run_blocking(queue_manager.list_all)
         total_count = len(items)
         pending_count = sum(1 for it in items if it.status in (TaskStatus.PENDING, TaskStatus.QUEUED))
         completed_count = sum(1 for it in items if it.status == TaskStatus.COMPLETED)
@@ -894,7 +898,7 @@ async def main(page: ft.Page):
             logger.exception("Could not remove queue item %s", item_id)
             show_toast(f"Could not remove item: {exc}", is_error=True)
             return
-        update_queue_stats_ui()
+        await update_queue_stats_ui()
         show_toast("Item removed from queue.")
 
     async def on_start_queue_click(e):
@@ -910,12 +914,12 @@ async def main(page: ft.Page):
             show_toast("No failed links found in data/failed_links.txt.", is_error=True)
             return
         await run_blocking(queue_manager.add_batch, failed_links)
-        update_queue_stats_ui()
+        await update_queue_stats_ui()
         show_toast(f"Re-enqueued {len(failed_links)} failed link(s).", is_success=True)
 
     async def on_clear_queue_click(e):
         await run_blocking(queue_manager.clear)
-        update_queue_stats_ui()
+        await update_queue_stats_ui()
         show_toast("Queue cleared.")
 
     queue_tab_view = ft.Container(
@@ -1002,8 +1006,21 @@ async def main(page: ft.Page):
 
     archive_list_column = ft.Column(spacing=6, scroll=ft.ScrollMode.AUTO, expand=True)
 
-    def update_archive_table_ui(e=None):
-        stats = archive.get_stats()
+    archive_render_generation = 0
+    async def update_archive_table_ui(e=None):
+        nonlocal archive_render_generation
+        archive_render_generation += 1
+        generation = archive_render_generation
+
+        # Snapshot the query before awaiting so rapid typing cannot mix inputs
+        # from two renders; a newer render bumps the generation and wins.
+        query = (archive_search_input.value or "").strip()
+        eng_filter = archive_engine_filter.value or "all"
+        backend_arg = None if eng_filter == "all" else eng_filter
+
+        stats = await run_blocking(archive.get_stats)
+        if generation != archive_render_generation:
+            return
         archive_stat_total.value = str(stats.get("total_count", 0))
         archive_stat_bytes.value = format_bytes(stats.get("total_bytes", 0))
         by_backend = stats.get("by_backend", {})
@@ -1012,16 +1029,13 @@ async def main(page: ft.Page):
 
         safe_update(archive_stat_total, archive_stat_bytes, archive_stat_top_engine)
 
-        # Query entries
-        query = (archive_search_input.value or "").strip()
-        eng_filter = archive_engine_filter.value or "all"
-        backend_arg = None if eng_filter == "all" else eng_filter
-
-        entries: List[ArchiveEntry] = []
         if query:
-            entries = archive.search(query, backend=backend_arg)
+            entries: List[ArchiveEntry] = await run_blocking(archive.search, query, backend=backend_arg)
         else:
-            entries = archive.list_recent(limit=50, backend=backend_arg)
+            entries = await run_blocking(archive.list_recent, limit=50, backend=backend_arg)
+
+        if generation != archive_render_generation:
+            return
 
         archive_list_column.controls.clear()
         if not entries:
@@ -1415,8 +1429,8 @@ async def main(page: ft.Page):
 
     # Initial UI state sync
     update_detected_engines()
-    update_queue_stats_ui()
-    update_archive_table_ui()
+    await update_queue_stats_ui()
+    await update_archive_table_ui()
 
     # Assemble Main Page
     page.add(

@@ -20,7 +20,7 @@ from gallery_dl import job
 from backends.base import BaseBackend
 from core.exceptions import DownloadFailedError
 from core.models import ArchiveEntry, DownloadProgress, DownloadTask, MediaType
-from core.terminal import Style, format_bytes
+from core.terminal import Style, format_bytes, str_width, truncate_to_width
 from core.workers import run_blocking
 from core.gallery_process import run_gallery_process
 
@@ -123,10 +123,8 @@ class _GalleryDlBatchTracker:
 
     @staticmethod
     def _visible_len(s: str) -> int:
-        """Returns the visible column width of a string, accounting for ANSI codes and wide characters/emojis."""
-        clean = re.sub(r'\033\[[0-9;]*[a-zA-Z]', '', s)
-        extra = sum(1 for ch in clean if ord(ch) > 0x1F000 or ch in "🖼📥📦🎬📁🚀⚠️❌✅•")
-        return len(clean) + extra
+        """Visible column width, ignoring ANSI codes and accounting for wide glyphs."""
+        return str_width(s)
 
     def on_directory(self, kwdict: Dict[str, Any], folder_name: Optional[str] = None) -> None:
         """Called when gallery metadata is resolved before downloads begin."""
@@ -468,8 +466,8 @@ class _GalleryDlBatchTracker:
         fname = self.current_filename or "..."
         avail_fname = max_width - prefix_vis - 3
         if avail_fname >= 6:
-            if len(fname) > avail_fname:
-                fname_display = fname[:avail_fname - 3] + "..."
+            if str_width(fname) > avail_fname:
+                fname_display = truncate_to_width(fname, avail_fname)
             else:
                 fname_display = fname
             fname_part = f" {Style.dim('[')}{Style.white(fname_display)}{Style.dim(']')}"

@@ -327,14 +327,19 @@ def _print_archive_table(entries: List[ArchiveEntry]) -> None:
     print(f"  {'─' * (max_w - 4)}\n")
 
 
+def silence_run_notifications(config: ConfigManager, options: Optional[dict] = None) -> None:
+    """Disables completion chimes for this run only (in-memory; nothing persisted)."""
+    if options and options.get("no_sound"):
+        config.set_runtime("general", "notifications", False)
+        config.set_runtime("general", "play_sound", False)
+
+
 async def download_url(url: str, backend_name: str = None, options: dict = None):
     config = ConfigManager()
     archive = ArchiveManager(config.archive_db_path)
     options = options or {}
 
-    if options.get("no_sound"):
-        config._data.setdefault("general", {})["notifications"] = False
-        config._data.setdefault("general", {})["play_sound"] = False
+    silence_run_notifications(config, options)
 
     batch_queue = new_batch_queue()
     batch_queue.clear()
@@ -1019,7 +1024,7 @@ async def interactive_mode():
         if cmd_candidate in ("notifications", "notification", "sound"):
             st = Style.green("ENABLED") if config.notifications_enabled else Style.red("DISABLED")
             print(f"\n{Style.tag('🔔', 'NOTIFICATIONS', Style.CYAN)} Audio completion chime is currently {st}")
-            print(f"  {Style.dim('Type \"notifications off\" or \"notifications on\" to change.')}\n")
+            print("  " + Style.dim('Type "notifications off" or "notifications on" to change.') + "\n")
             continue
 
         # 2c. Proxy Test & Management Commands
@@ -1414,9 +1419,7 @@ def main():
             print(f"\n{Style.tag('📦', 'BATCH', Style.MAGENTA)} Ingested {Style.bold(str(len(extracted_urls)))} links for immediate concurrent download...")
 
         config = ConfigManager()
-        if opts.get("no_sound"):
-            config._data.setdefault("general", {})["notifications"] = False
-            config._data.setdefault("general", {})["play_sound"] = False
+        silence_run_notifications(config, opts)
         archive = ArchiveManager(config.archive_db_path)
         batch_queue = new_batch_queue()
         batch_queue.clear()
@@ -1541,12 +1544,37 @@ def main():
     if getattr(args, "interactive", False) or args.command == "interactive":
         asyncio.run(interactive_mode())
     elif getattr(args, "update", False) or args.command == "update":
-        target = getattr(args, "engine", "all")
+        # Mirrors the fast-path mapping above; kept correct in case the
+        # fast-path interception ever changes.
+        target = (getattr(args, "engine", "all") or "all").lower()
         updater = EngineUpdater()
-        if target == "all":
+        update_actions = {
+            "yt-dlp": ("yt-dlp", updater.update_ytdlp),
+            "ytdlp": ("yt-dlp", updater.update_ytdlp),
+            "gallery-dl": ("gallery-dl", updater.update_gallerydl),
+            "gallerydl": ("gallery-dl", updater.update_gallerydl),
+            "curl_cffi": ("curl_cffi", updater.update_curl_cffi),
+            "curlcffi": ("curl_cffi", updater.update_curl_cffi),
+            "telegram-dl": ("Telegram-dl", updater.update_telegramdl),
+            "telegramdl": ("Telegram-dl", updater.update_telegramdl),
+            "telegram": ("Telegram-dl", updater.update_telegramdl),
+            "terabox-dl": ("Terabox-dl", updater.update_teraboxdl),
+            "teraboxdl": ("Terabox-dl", updater.update_teraboxdl),
+            "terabox": ("Terabox-dl", updater.update_teraboxdl),
+            "cyberdrop-dl": ("cyberdrop-dl", updater.update_cyberdropdl),
+            "cyberdropdl": ("cyberdrop-dl", updater.update_cyberdropdl),
+            "cyberdrop": ("cyberdrop-dl", updater.update_cyberdropdl),
+            "multi-dl": ("MULTI_DOWNLOADER", updater.update_self),
+            "self": ("MULTI_DOWNLOADER", updater.update_self),
+        }
+        if target in ("all", ""):
             updater.update_all()
+        elif target in update_actions:
+            label, action = update_actions[target]
+            _, msg = action()
+            print(f"{label}: {msg}")
         else:
-            updater.update_all()
+            print(f"{Style.tag('❌', 'UNKNOWN', Style.RED)} Unknown engine '{target}'. Use: yt-dlp, gallery-dl, terabox-dl, telegram-dl, cyberdrop-dl, multi-dl (this app), curl_cffi (network package), or all.")
     elif args.command == "download":
         raw_inputs = list(args.urls or [])
         if getattr(args, "file", None):
@@ -1596,9 +1624,7 @@ def main():
             opts["impersonate"] = args.impersonate
 
         config = ConfigManager()
-        if opts.get("no_sound"):
-            config._data.setdefault("general", {})["notifications"] = False
-            config._data.setdefault("general", {})["play_sound"] = False
+        silence_run_notifications(config, opts)
         archive = ArchiveManager(config.archive_db_path)
 
         if len(extracted_urls) == 1 and not source_files and not getattr(args, "concurrency", None):
@@ -1819,9 +1845,7 @@ def main():
             opts["no_sound"] = True
 
         config = ConfigManager()
-        if opts.get("no_sound"):
-            config._data.setdefault("general", {})["notifications"] = False
-            config._data.setdefault("general", {})["play_sound"] = False
+        silence_run_notifications(config, opts)
         archive = ArchiveManager(config.archive_db_path)
         batch_queue = new_batch_queue()
         batch_queue.clear()

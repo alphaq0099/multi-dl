@@ -50,21 +50,8 @@ def exclusive_destination(method):
                     return await method(self, task, *args, **kwargs)
             return await method(self, task, *args, **kwargs)
     return wrapped
+from core.media import detect_media_type as _detect_media_type
 from core.terminal import Style
-
-
-def _detect_media_type(filename: str) -> MediaType:
-    """Infers MediaType enum from filename extension."""
-    ext = Path(filename).suffix.lower()
-    if ext in (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg", ".tiff"):
-        return MediaType.IMAGE
-    if ext in (".mp4", ".mkv", ".webm", ".avi", ".mov", ".flv", ".wmv", ".m4v"):
-        return MediaType.VIDEO
-    if ext in (".mp3", ".m4a", ".flac", ".ogg", ".wav", ".aac", ".opus"):
-        return MediaType.AUDIO
-    if ext in (".zip", ".rar", ".7z", ".tar", ".gz", ".pdf", ".txt", ".cbz", ".cbr"):
-        return MediaType.DOCUMENT
-    return MediaType.UNKNOWN
 
 
 def _probe_file_size(url: str, proxy=None) -> Tuple[Optional[int], Optional[int]]:
@@ -203,8 +190,8 @@ def _clean_cyberdrop_error(lines: List[str]) -> str:
         "------------------------------",
     )
     meaningful = [
-        line for line in lines
-        if line.strip() and not any(sub in line.lower() for sub in ignore_substrings)
+        stripped for line in lines
+        if (stripped := line.strip()) and not any(sub in stripped.lower() for sub in ignore_substrings)
     ]
     priority_lines = [
         line for line in meaningful

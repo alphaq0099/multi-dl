@@ -83,12 +83,29 @@ Verification: full suite **279 passed, 2 skipped in 41.85s**.
 - Single-owner watcher lifecycle replaces ad-hoc task/event flags.
 - `QueueManager.release_claim` centralizes claim rollback.
 
-Planned (Wave 2/3):
-- Single failover selector; delete 5 dead backend-level failover branches.
-- Shared `_load_modular_config`, batch renderer, `_visible_len`, media-type map.
-- Remove dead `cyberdrop_dl` schema keys, dead `update` argparse branch, dead
-  `PHASE_LABELS`, unused `PAUSED`, dormant gallery renderer if safe.
-- Settings registry for engine limits/env aliases.
+### Wave 3 (2026-12-05)
+- `core/formatting.py`: one `format_bytes` used by the TUI and GUI.
+- `core/batch_render.py`: TeraBox and Telegram now share one dual-line renderer
+  (previously ~150 duplicated lines each); `_visible_len` delegates to `str_width`.
+- `core/media.py`: one extension→`MediaType` map for cyberdrop and terabox (union).
+- `ConfigManager.set_runtime` + `silence_run_notifications` replace four copy-pasted
+  `config._data` mutations.
+- GUI queue/archive render reads now go through `run_blocking`.
+- Dead `PHASE_LABELS` removed; the unreachable-but-wrong `update` argparse branch now
+  maps engines correctly.
+- CI (Windows pytest) + `support/ratchets.py` (Any count, silent-except count, direct
+  status writes, ruff violations) + Hypothesis property tests.
+- Python 3.10 compatibility restored for the four PEP 701 f-strings; the CI pin is
+  verified with `ruff --target-version py310 --select E9`.
+
+Verification: full suite **296 passed, 2 skipped in 50.19s**; ratchet baseline
+tightened to Any 125 / silent excepts 57 / direct status writes 0 / ruff 94 (from 108).
+
+Planned (Wave 4):
+- Delete 5 backend-level failover branches (needs explicit sign-off) or keep behind a
+  typed direct-API option.
+- Bounded worker join (needs per-run ownership redesign).
+- Remaining GUI render polish; optional TLA+/Lean artifacts.
 
 ## 3. Ambiguous behavior changes / deferred (need sign-off)
 
@@ -99,7 +116,7 @@ Planned (Wave 2/3):
 | Cyberdrop zero-files policy (user WIP diff) | Failover/raise on any zero-file run vs treat as `SKIPPED` unless non-zero exit | Keep behavior but add dispatcher-level test + structured skip detection | open |
 | Backend-level failover | Delete (dispatcher is the only live path) vs keep as explicit direct-API feature | Delete dead branches; add typed direct-API option only if needed | open |
 | CI workflow + formal toolchain | Add `.github/workflows` (pytest/ruff, later TLA+/Lean) | Add Windows CI after approval | open |
-| GUI interactive prompts | Disable credential `input()` in GUI/worker contexts | Disable + actionable setup error | open |
+| GUI interactive prompts | Disable credential `input()` in GUI/worker contexts | Disable + actionable setup error | done (Wave 3: `Style.set_interactive(False)` in GUI) |
 | `domain_limits.max_per_domain` | Schema default 1 vs local `config.json` 3; same-host cyberdrop tasks serialize on the destination lock while holding scheduler slots | Document lock behavior; consider counting lock wait as blocked | open |
 
 ### Deferred from Wave 1 review

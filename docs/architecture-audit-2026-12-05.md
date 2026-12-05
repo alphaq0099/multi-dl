@@ -454,6 +454,25 @@ four minor issues; all fixed. Follow-up coverage now includes UTF-16 sandbox han
 pre-submit probe cancellation, and mid-chunk `.part` cleanup; in-flight engine retries
 and an already-running Playwright render remain bounded by their own timeouts.
 
+### Wave 3 outcome (2026-12-05)
+
+- **DRY primitives:** shared `format_bytes`, dual-line batch renderer, media-type map;
+  `_visible_len` delegates to `str_width`; four `no_sound` mutations collapsed.
+- **Interactive capability:** `Style.set_interactive(False)` in the GUI prevents hidden
+  console credential prompts from blocking the event loop or a worker.
+- **GUI render I/O:** queue/archive stats and listing now use `run_blocking` at every
+  call site.
+- **Dead code:** `PHASE_LABELS` removed; the unreachable `update` argparse branch maps
+  engines correctly.
+- **Process gates:** Windows CI workflow, ruff configuration, architecture ratchet
+  baseline (`Any`, silent excepts, direct status writes, ruff count), and Hypothesis
+  property tests for status/failover/error-cleaner/path invariants.
+
+Verification: full suite **296 passed, 2 skipped in 50.19s**; ratchet gate passes
+(Any 125, silent excepts 57, direct status writes 0, ruff 94 — down from 108). The
+4 PEP 701 f-strings were rewritten and `ruff --target-version py310 --select E9`
+passes, so the 3.10 CI pin is consistent with the code.
+
 ### Explicit non-goals
 - No directory renames, no over-abstraction of semantically different backends (e.g.
   Telegram/terabox files are not interchangeable), no rewriting working engine adapters.

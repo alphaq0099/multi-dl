@@ -10,6 +10,7 @@ import threading
 from functools import wraps
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
+from core.formatting import format_bytes
 from core.progress import infer_phase
 
 
@@ -19,18 +20,6 @@ def synchronized(method):
         with self._lock:
             return method(self, *args, **kwargs)
     return wrapped
-
-
-def format_bytes(size: Optional[float]) -> str:
-    """Formats bytes into human-readable string (B, KB, MB, GB, TB)."""
-    if size is None or size < 0:
-        return "??"
-    s = float(size)
-    for unit in ["B", "KB", "MB", "GB", "TB"]:
-        if s < 1024.0:
-            return f"{s:.2f} {unit}"
-        s /= 1024.0
-    return f"{s:.2f} PB"
 
 
 def format_dual_bytes(downloaded: int, total: Optional[int]) -> str:

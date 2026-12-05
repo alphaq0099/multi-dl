@@ -15,6 +15,7 @@ from typing import Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 import unicodedata
+from core.formatting import format_bytes as _format_bytes
 from core.progress import infer_phase, plain_text
 
 # Enable ANSI virtual terminal processing and ensure UTF-8 encoding on Windows cmd/powershell
@@ -88,15 +89,8 @@ def truncate_to_width(s: str, max_cols: int) -> str:
 
 
 def format_bytes(size: Optional[float]) -> str:
-    """Formats bytes into human-readable string (B, KB, MB, GB)."""
-    if size is None:
-        return "??"
-    s = float(size)
-    for unit in ["B", "KB", "MB", "GB", "TB"]:
-        if s < 1024.0:
-            return f"{s:.2f} {unit}"
-        s /= 1024.0
-    return f"{s:.2f} PB"
+    """Formats bytes into human-readable string (B, KB, MB, GB). Re-exported from core.formatting."""
+    return _format_bytes(size)
 
 
 def format_dual_bytes(downloaded: int, total: Optional[int]) -> str:
@@ -269,9 +263,18 @@ class Style:
     def success(cls, text: str) -> str:
         return f"{cls.GREEN}{cls.BOLD}{text}{cls.RESET}"
 
+    _interactive_override: Optional[bool] = None
+
+    @classmethod
+    def set_interactive(cls, enabled: Optional[bool]) -> None:
+        """Override interactivity detection (GUI sets False; None restores auto-detect)."""
+        cls._interactive_override = enabled
+
     @classmethod
     def is_interactive(cls) -> bool:
-        """Checks if standard input is attached to an interactive terminal."""
+        """Checks whether blocking credential prompts are safe in this run mode."""
+        if cls._interactive_override is not None:
+            return cls._interactive_override
         try:
             return sys.stdin is not None and sys.stdin.isatty()
         except Exception:

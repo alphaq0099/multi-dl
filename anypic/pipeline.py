@@ -57,10 +57,12 @@ def _resolve_groups(groups: dict[str, list[ImageCandidate]], resolver: Resolver,
                   TimeElapsedColumn(), console=_report.console, transient=True) as prog:
         task = prog.add_task("Probing originals…", total=len(groups))
         with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-            futures = {
-                pool.submit(resolver.resolve_group, key, cands, referer): key
-                for key, cands in groups.items()
-            }
+            futures = {}
+            cancel_event = getattr(getattr(resolver, "fetcher", None), "cancel_event", None)
+            for key, cands in groups.items():
+                if cancel_event is not None and cancel_event.is_set():
+                    break
+                futures[pool.submit(resolver.resolve_group, key, cands, referer)] = key
             for fut in as_completed(futures):
                 try:
                     resolved.append(fut.result())
@@ -219,7 +221,10 @@ def process_url(
         return static_result
 
     # ---------------------------------------------------------------- browser tier
-    if allow_browser and cfg.browser.get("enabled", True):
+    cancel_event = getattr(fetcher, "cancel_event", None)
+    if allow_browser and cfg.browser.get("enabled", True) and not (
+        cancel_event is not None and cancel_event.is_set()
+    ):
         reason = "forced" if force_browser else (
             "static engine found nothing usable" if static_ok else "static fetch blocked/failed")
         _report.console.print(f"[yellow]  ↳ browser fallback[/] ({reason})")

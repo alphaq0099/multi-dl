@@ -74,8 +74,9 @@ class _Resp:
 class Fetcher:
     """Session-based fetcher with engine escalation and retries."""
 
-    def __init__(self, cfg: Config):
+    def __init__(self, cfg: Config, cancel_event=None):
         self.cfg = cfg
+        self.cancel_event = cancel_event
         self.timeout = cfg.timeout
         self.retries = cfg.retries
         self._ua = cfg.user_agent
@@ -145,6 +146,8 @@ class Fetcher:
         extra_headers: dict[str, str] | None = None,
     ) -> _Resp:
         """GET a URL, escalating engines on bot-blocks. Raises FetchError on hard failure."""
+        if self.cancel_event is not None and self.cancel_event.is_set():
+            raise FetchError(f"download cancelled: {url}")
         host = urlsplit(url).netloc.lower()
         headers = {"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"}
         if referer:
@@ -155,6 +158,8 @@ class Fetcher:
         last_err: Exception | None = None
         for engine in self._engine_for(host):
             for attempt in range(self.retries + 1):
+                if self.cancel_event is not None and self.cancel_event.is_set():
+                    raise FetchError(f"download cancelled: {url}")
                 try:
                     resp = _Resp(self._raw_get(engine, url, headers=headers, timeout=self.timeout, stream=stream))
                     blocked = (
@@ -170,9 +175,13 @@ class Fetcher:
                         raise requests.HTTPError(f"HTTP {resp.status_code}")
                     self._remember(host, engine)
                     return resp
+                except FetchError:
+                    raise
                 except Exception as e:  # noqa: BLE001 — transport errors differ per engine
                     last_err = e
                     log.debug("[%s] attempt %d for %s failed: %s", engine, attempt + 1, url, e)
+                    if self.cancel_event is not None and self.cancel_event.is_set():
+                        raise FetchError(f"download cancelled: {url}")
                     time.sleep(min(2 ** attempt, 8))
         raise FetchError(f"all engines failed for {url}: {last_err}")
 
@@ -180,6 +189,8 @@ class Fetcher:
              max_engines: int = 3) -> _Resp | None:
         """HEAD with bounded cost: cap the timeout and/or try only the first
         engine when the caller just needs a quick hint (classification)."""
+        if self.cancel_event is not None and self.cancel_event.is_set():
+            return None
         host = urlsplit(url).netloc.lower()
         t = timeout if timeout is not None else self.timeout
         headers = {"Referer": referer} if referer else {}
@@ -222,18 +233,22 @@ class Fetcher:
 
     def download_file(
         self, url: str, dest: Path, referer: str | None = None, max_bytes: int | None = None,
-        on_progress=None,
+        on_progress=None, cancel_event=None,
     ) -> tuple[Path, int, str]:
         """Stream a URL to dest (``.part`` then atomic rename). Returns (final_path, size, md5).
 
         ``on_progress(delta_bytes)`` fires once per downloaded chunk so the
-        caller can drive a live progress bar.
+        caller can drive a live progress bar. ``cancel_event`` (threading.Event)
+        aborts between chunks so a stopped batch does not wait out a full file.
         """
         limit = max_bytes or self.cfg.max_bytes
         dest.parent.mkdir(parents=True, exist_ok=True)
         part = dest.with_suffix(dest.suffix + ".part")
         md5 = hashlib.md5()
         total = 0
+
+        if cancel_event is not None and cancel_event.is_set():
+            raise FetchError(f"download cancelled: {url}")
 
         resp = self.get(
             url, referer=referer, stream=True,
@@ -246,6 +261,8 @@ class Fetcher:
                 raise FetchError(f"HTTP {resp.status_code} for {url}")
             with open(part, "wb") as fh:
                 for chunk in resp.iter_content(65536):
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise FetchError(f"download cancelled: {url}")
                     if not chunk:
                         continue
                     total += len(chunk)
@@ -255,6 +272,13 @@ class Fetcher:
                     fh.write(chunk)
                     if on_progress:
                         on_progress(len(chunk))
+        except FetchError:
+            if cancel_event is not None and cancel_event.is_set():
+                try:
+                    part.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            raise
         finally:
             resp.close()
 

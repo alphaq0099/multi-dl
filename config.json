@@ -55,13 +55,8 @@
         "retries": 3
     },
     "cyberdrop_dl": {
-        "max_simultaneous": 5,
-        "use_domain_subfolders": true,
         "config_file": "configs/cyberdrop-dl.json",
-        "executable_path": "cyberdrop-dl",
-        "include_audio": true,
-        "include_video": true,
-        "include_images": true
+        "executable_path": "cyberdrop-dl"
     },
     "telegram_dl": {
         "api_id": "",

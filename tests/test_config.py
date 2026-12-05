@@ -420,3 +420,10 @@ def test_update_many_rolls_back_secrets_when_public_write_fails(tmp_path, monkey
 
     reloaded = ConfigManager(config_path=cfg_file)
     assert reloaded.get_path("network.proxy") == "http://old:8080"
+
+def test_engine_limit_preserves_custom_spelling_lookup(tmp_path):
+    cm = ConfigManager(config_path=tmp_path / "config.json")
+    cm.update_many({"engine_limits.my_engine": 7})
+    assert cm.get_engine_limit("my-engine") == 7
+    assert cm.get_engine_limit("my_engine") == 7
+    assert cm.get_engine_limit("unknown-engine") == 999

@@ -7,13 +7,13 @@ dot-notation access, type coercion, and per-backend isolation.
 import copy
 import json
 import logging
-import os
 import math
 from pathlib import Path
 import shutil
 from typing import Any, Dict, Optional
 
 from core.exceptions import ConfigError
+from core import settings
 from core.storage import atomic_json_write, atomic_text_write, file_lock
 
 logger = logging.getLogger(__name__)
@@ -104,14 +104,7 @@ class ConfigManager:
             "timeout": 30,
             "user_agent": None,
         },
-        "engine_limits": {
-            "yt-dlp": 2,
-            "telegram-dl": 1,
-            "gallery-dl": 4,
-            "terabox-dl": 2,
-            "cyberdrop-dl": 2,
-            "anypic-dl": 2,
-        },
+        "engine_limits": dict(settings.ENGINE_LIMITS),
         "domain_limits": {
             "max_per_domain": 1,
             "enabled": True,
@@ -174,11 +167,6 @@ class ConfigManager:
         "cyberdrop_dl": {
             "executable_path": "cyberdrop-dl",
             "config_file": "configs/cyberdrop-dl.json",
-            "max_simultaneous": 5,
-            "use_domain_subfolders": True,
-            "include_audio": True,
-            "include_video": True,
-            "include_images": True,
         },
         "anypic_dl": {
             "min_width": 250,
@@ -401,18 +389,8 @@ class ConfigManager:
         "organize-by-site": "general.organize_by_site",
         "auto_detect_backend": "general.auto_detect_backend",
         "auto-detect-backend": "general.auto_detect_backend",
-        "yt-dlp": "engine_limits.yt-dlp",
-        "yt_dlp": "engine_limits.yt-dlp",
-        "gallery-dl": "engine_limits.gallery-dl",
-        "gallery_dl": "engine_limits.gallery-dl",
-        "telegram-dl": "engine_limits.telegram-dl",
-        "telegram_dl": "engine_limits.telegram-dl",
-        "terabox-dl": "engine_limits.terabox-dl",
-        "terabox_dl": "engine_limits.terabox-dl",
-        "cyberdrop-dl": "engine_limits.cyberdrop-dl",
-        "cyberdrop_dl": "engine_limits.cyberdrop-dl",
-        "anypic-dl": "engine_limits.anypic-dl",
-        "anypic_dl": "engine_limits.anypic-dl",
+        **{name: f"engine_limits.{name}" for name in settings.ENGINE_LIMITS},
+        **{alias: f"engine_limits.{canonical}" for alias, canonical in settings.ENGINE_ALIASES.items()},
         "archive_enabled": "archive.enabled",
         "archive-enabled": "archive.enabled",
         "db_path": "archive.db_path",
@@ -484,13 +462,7 @@ class ConfigManager:
 
         return None
 
-    ENV_CREDENTIAL_MAP: Dict[str, str] = {
-        "telegram_dl.api_id": "TELEGRAM_API_ID",
-        "telegram_dl.api_hash": "TELEGRAM_API_HASH",
-        "terabox_dl.ndus_cookie": "TERABOX_NDUS_COOKIE",
-        "terabox_dl.js_token": "TERABOX_JS_TOKEN",
-        "network.proxy": "GLOBAL_PROXY",
-    }
+    ENV_CREDENTIAL_MAP: Dict[str, str] = dict(settings.ENV_CREDENTIAL_MAP)
 
     def get_path(self, path: str, default: Any = None) -> Any:
         """
@@ -524,9 +496,8 @@ class ConfigManager:
                 break
 
         # Fallback to environment variable if setting is unset/empty
-        if (current is None or current == "") and resolved in self.ENV_CREDENTIAL_MAP:
-            env_var = self.ENV_CREDENTIAL_MAP[resolved]
-            env_val = os.getenv(env_var)
+        if current is None or current == "":
+            env_val = settings.env_value_for(resolved)
             if env_val:
                 return env_val
 
@@ -631,16 +602,15 @@ class ConfigManager:
         return dict(limits)
 
     def get_engine_limit(self, engine_name: str, default: int = 999) -> int:
-        """
-        Returns max allowed concurrent jobs for an engine, matching both hyphens and underscores.
-        """
+        """Returns max allowed concurrent jobs for an engine (hyphen/underscore safe)."""
         limits = self.engine_limits
-        norm_hyphen = engine_name.replace("_", "-")
-        norm_under = engine_name.replace("-", "_")
-        if norm_hyphen in limits:
-            return limits[norm_hyphen]
-        if norm_under in limits:
-            return limits[norm_under]
+        candidate = settings.canonical_engine(engine_name)
+        if candidate in limits:
+            return limits[candidate]
+        # Custom user keys may use either spelling; preserve the historical lookup.
+        for alternate in (candidate.replace("-", "_"), candidate.replace("_", "-")):
+            if alternate in limits:
+                return limits[alternate]
         return default
 
     @property
@@ -661,25 +631,21 @@ class ConfigManager:
     def get_backend_config(self, backend_name: str) -> Dict[str, Any]:
         """Returns isolated dictionary settings for a specific backend, incorporating environment credentials."""
         # Normalize name (yt-dlp -> yt_dlp)
-        clean_name = backend_name.replace("-", "_")
+        clean_name = settings.canonical_engine(backend_name).replace("-", "_")
         sec = self._data.get(clean_name, {})
         if not isinstance(sec, dict):
             sec = {}
         res = dict(sec)
 
-        # Inject environment variable credentials if not configured in JSON
-        if clean_name == "telegram_dl":
-            if os.getenv("TELEGRAM_API_ID") and not res.get("api_id"):
-                res["api_id"] = os.getenv("TELEGRAM_API_ID")
-            if os.getenv("TELEGRAM_API_HASH") and not res.get("api_hash"):
-                res["api_hash"] = os.getenv("TELEGRAM_API_HASH")
-        elif clean_name == "terabox_dl":
-            if os.getenv("TERABOX_NDUS_COOKIE") and not res.get("ndus_cookie"):
-                res["ndus_cookie"] = os.getenv("TERABOX_NDUS_COOKIE")
-            elif os.getenv("TERABOX_NDUS") and not res.get("ndus_cookie"):
-                res["ndus_cookie"] = os.getenv("TERABOX_NDUS")
-            if os.getenv("TERABOX_JS_TOKEN") and not res.get("js_token"):
-                res["js_token"] = os.getenv("TERABOX_JS_TOKEN")
+        # Inject environment variable credentials if not configured in JSON.
+        # Backend sections share the canonical path registry with get_path().
+        for path in settings.ENV_CREDENTIAL_MAP:
+            path_section, _, path_key = path.partition('.')
+            if path_section != clean_name or res.get(path_key):
+                continue
+            env_val = settings.env_value_for(path)
+            if env_val:
+                res[path_key] = env_val
 
         # Inject global proxy fallback into backend config if not overridden
         if self.proxy and not res.get("proxy"):
@@ -692,8 +658,7 @@ class ConfigManager:
             res.setdefault('rate_limit_bytes', net['rate_limit'])
         return res
 
-    SECRET_PATHS = ('telegram_dl.api_id', 'telegram_dl.api_hash', 'terabox_dl.ndus_cookie',
-                    'terabox_dl.js_token', 'network.proxy')
+    SECRET_PATHS = tuple(settings.ENV_CREDENTIAL_MAP)
 
     @classmethod
     def validate(cls, data):

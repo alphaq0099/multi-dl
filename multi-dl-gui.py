@@ -113,6 +113,7 @@ logger = logging.getLogger("MultiDlGUI")
 from core.archive import ArchiveManager
 from core.clipboard import ClipboardWatcher, ClipboardWatcherController, load_failed_urls
 from core.config import ConfigManager
+from core.exceptions import ConfigError
 from core.dispatcher import QueueDispatcher
 from core.gui_tracker import GuiMultiBarTracker, format_bytes, format_dual_bytes
 from core.models import ArchiveEntry, TaskStatus
@@ -560,7 +561,7 @@ async def main(page: ft.Page):
         nonlocal is_downloading
         if is_downloading:
             if urls_to_download:
-                queue_manager.add_batch(urls_to_download)
+                await run_blocking(queue_manager.add_batch, urls_to_download)
                 show_toast(f"Added {len(urls_to_download)} links to the active queue.", is_success=True)
             return
 
@@ -626,7 +627,7 @@ async def main(page: ft.Page):
             return
         asyncio.create_task(trigger_download(urls))
 
-    def on_add_queue_click(e):
+    async def on_add_queue_click(e):
         urls = parse_input_urls(url_input.value or "")
         if not urls:
             show_toast("Please enter at least one media link.", is_error=True)
@@ -641,7 +642,7 @@ async def main(page: ft.Page):
         if resolution_dropdown.value and resolution_dropdown.value != "best":
             opts["resolution"] = resolution_dropdown.value
 
-        added = queue_manager.add_batch(urls, options=opts)
+        added = await run_blocking(queue_manager.add_batch, urls, options=opts)
         show_toast(f"Enqueued {len(added)} URL(s) to Queue.", is_success=True)
         url_input.value = ""
         safe_update(url_input)
@@ -876,7 +877,7 @@ async def main(page: ft.Page):
                                         icon_size=16,
                                         icon_color=TEXT_DIM,
                                         tooltip="Remove Item",
-                                        on_click=lambda _, item_id=it.id: on_remove_queue_item(item_id),
+                                        on_click=lambda _, item_id=it.id: asyncio.create_task(on_remove_queue_item(item_id)),
                                     ),
                                 ],
                             ),
@@ -886,29 +887,34 @@ async def main(page: ft.Page):
                 queue_list_column.controls.append(row)
         safe_update(queue_list_column)
 
-    def on_remove_queue_item(item_id: str):
-        queue_manager.remove(item_id)
+    async def on_remove_queue_item(item_id: str):
+        try:
+            await run_blocking(queue_manager.remove, item_id)
+        except (ConfigError, TimeoutError, OSError) as exc:
+            logger.exception("Could not remove queue item %s", item_id)
+            show_toast(f"Could not remove item: {exc}", is_error=True)
+            return
         update_queue_stats_ui()
         show_toast("Item removed from queue.")
 
     async def on_start_queue_click(e):
-        pending_items = queue_manager.get_pending_items()
+        pending_items = await run_blocking(queue_manager.get_pending_items)
         if not pending_items:
             show_toast("No pending items in queue.", is_error=True)
             return
         asyncio.create_task(trigger_download(None))
 
-    def on_retry_failed_click(e):
+    async def on_retry_failed_click(e):
         failed_links = load_failed_urls()
         if not failed_links:
             show_toast("No failed links found in data/failed_links.txt.", is_error=True)
             return
-        queue_manager.add_batch(failed_links)
+        await run_blocking(queue_manager.add_batch, failed_links)
         update_queue_stats_ui()
         show_toast(f"Re-enqueued {len(failed_links)} failed link(s).", is_success=True)
 
-    def on_clear_queue_click(e):
-        queue_manager.clear()
+    async def on_clear_queue_click(e):
+        await run_blocking(queue_manager.clear)
         update_queue_stats_ui()
         show_toast("Queue cleared.")
 

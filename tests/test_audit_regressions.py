@@ -285,7 +285,9 @@ def test_pending_archive_records_recover_on_next_start(tmp_path):
 async def test_gui_buttons_are_async_and_links_are_queued_while_busy():
     tree = ast.parse((ROOT / 'multi-dl-gui.py').read_text(encoding='utf-8'))
     names = {node.name for node in ast.walk(tree) if isinstance(node, ast.AsyncFunctionDef)}
-    assert {'on_download_click', 'on_start_queue_click', 'on_watcher_switch_change'} <= names
+    assert {'on_download_click', 'on_start_queue_click', 'on_watcher_switch_change',
+            'on_add_queue_click', 'on_remove_queue_item', 'on_retry_failed_click',
+            'on_clear_queue_click'} <= names
     trigger = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == 'trigger_download')
     # Exercise the busy branch through a wrapper that supplies its closure state.
     factory = ast.parse('async def outer():\n    is_downloading = True\n').body[0]
@@ -293,7 +295,9 @@ async def test_gui_buttons_are_async_and_links_are_queued_while_busy():
     factory.body.append(ast.Return(value=ast.Name(id='trigger_download', ctx=ast.Load())))
     ast.fix_missing_locations(factory)
     queue = MagicMock()
-    namespace = dict(Optional=__import__('typing').Optional, List=list, queue_manager=queue, show_toast=lambda *a, **k: None)
+    namespace = dict(Optional=__import__('typing').Optional, List=list, queue_manager=queue,
+                     show_toast=lambda *a, **k: None,
+                     run_blocking=__import__('core.workers', fromlist=['run_blocking']).run_blocking)
     exec(compile(ast.Module(body=[factory], type_ignores=[]), 'gui_trigger_test', 'exec'), namespace)
     handler = await namespace['outer']()
     await handler(['https://example.com/new'])

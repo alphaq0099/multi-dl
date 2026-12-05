@@ -7,9 +7,8 @@ engine (requests/cloudscraper/curl_cffi), and an optional Playwright browser
 fallback. Its internal gallery-dl tier is disabled here because the router
 already dispatches gallery-dl-supported URLs to the dedicated backend.
 
-Phase-1 integration: anypic-dl is reachable via explicit selection
-(``-b anypic-dl`` / GUI dropdown); automatic unknown-URL routing is a
-follow-up behind a config flag.
+AnyPic-dl is reachable via explicit selection (``-b anypic-dl`` / GUI dropdown)
+and is also the router's default for unknown URLs no other engine claims.
 """
 
 import threading
@@ -20,6 +19,7 @@ from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import urlparse, unquote, urlsplit
 
 from backends.base import BaseBackend
+from core.backend_config import load_modular_config
 from core.exceptions import DownloadFailedError
 from core.models import ArchiveEntry, DownloadProgress, DownloadTask, MediaType
 from core.workers import run_blocking
@@ -52,21 +52,10 @@ class AnyPicBackend(BaseBackend):
 
     def _load_modular_config(self) -> None:
         """Loads and merges options from configs/anypic-dl.json if present."""
-        cfg_path_str = self.config.get("config_file", "configs/anypic-dl.json")
-        cfg_path = Path(cfg_path_str)
-        if not cfg_path.is_absolute():
-            project_root = Path(__file__).resolve().parent.parent
-            cfg_path = project_root / cfg_path
-        if cfg_path.exists():
-            try:
-                import json
-                data = json.loads(cfg_path.read_text(encoding="utf-8"))
-                if isinstance(data, dict):
-                    for k, v in data.items():
-                        if not k.startswith("//") and (k not in self.config or self.config[k] in (None, "")):
-                            self.config[k] = v
-            except Exception:
-                pass
+        load_modular_config(
+            self.config, "configs/anypic-dl.json",
+            override_empty=True, label="anypic-dl",
+        )
 
     def can_handle(self, url: str) -> bool:
         """
@@ -241,7 +230,7 @@ class AnyPicBackend(BaseBackend):
         progress_callback: Optional[Callable[[DownloadProgress], None]] = None,
     ) -> ArchiveEntry:
         """Runs the page through anypic's tier pipeline in a worker thread."""
-        cancel_event = None  # Phase-3: cooperative cancellation hook inside Fetcher/Downloader
+        cancel_event = threading.Event()
 
         if progress_callback:
             progress_callback(DownloadProgress(
@@ -253,12 +242,13 @@ class AnyPicBackend(BaseBackend):
         cfg = self._build_anypic_config(task, probe_hook=probe_hook)
 
         def _run() -> PageResult:
-            fetcher = Fetcher(cfg)
+            fetcher = Fetcher(cfg, cancel_event=cancel_event)
             resolver = Resolver(cfg, fetcher)
             state = StateStore(cfg.state_db)
             try:
                 downloader = Downloader(cfg, fetcher, state,
-                                        transfer_hook=transfer_hook, batch_hook=batch_hook)
+                                        transfer_hook=transfer_hook, batch_hook=batch_hook,
+                                        cancel_event=cancel_event)
                 return _anypic_process_url(
                     task.url, cfg, fetcher, downloader, resolver,
                     use_gallery_dl=False,

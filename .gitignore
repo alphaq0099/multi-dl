@@ -23,6 +23,10 @@ cookies/
 *cookies*.txt
 
 # Runtime data & downloads
+*.db-wal
+*.db-shm
+*.sqlite3-wal
+*.sqlite3-shm
 downloads/
 data/archive.db
 data/*.sqlite3

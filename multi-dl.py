@@ -51,6 +51,7 @@ from core.exceptions import MultiDLError, ConfigError
 from core.models import ArchiveEntry, TaskStatus
 from core.queue_manager import QueueManager
 from core.router import URLRouter
+from core import settings as engine_settings
 from core.updater import EngineUpdater
 from core.models import BatchSummaryReport
 from core.storage import atomic_json_write
@@ -721,19 +722,14 @@ def format_config_value(key: str, val: Any) -> str:
     key_lower = str(key).lower().replace("-", "_")
     is_sensitive = any(s in key_lower for s in SENSITIVE_CONFIG_KEYS)
 
-    ENV_CREDENTIAL_HINTS = {
-        "api_id": "TELEGRAM_API_ID",
-        "api_hash": "TELEGRAM_API_HASH",
-        "ndus_cookie": "TERABOX_NDUS_COOKIE",
-        "js_token": "TERABOX_JS_TOKEN",
-        "proxy": "GLOBAL_PROXY",
-    }
+    env_backed = any(
+        path.rsplit(".", 1)[-1] == key_lower and engine_settings.env_is_set(path)
+        for path in engine_settings.ENV_CREDENTIAL_MAP
+    )
 
     if val is None or val == "":
-        if key_lower in ENV_CREDENTIAL_HINTS:
-            env_var = ENV_CREDENTIAL_HINTS[key_lower]
-            if os.getenv(env_var) or (key_lower == "ndus_cookie" and os.getenv("TERABOX_NDUS")):
-                return Style.green("******** (Configured via .env)")
+        if env_backed:
+            return Style.green("******** (Configured via .env)")
         return Style.dim("None (not configured)")
 
     if is_sensitive and isinstance(val, (str, int)):

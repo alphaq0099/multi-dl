@@ -18,6 +18,8 @@ from core.storage import atomic_json_write
 from core.models import ArchiveEntry, MediaType
 from core.exceptions import ArchiveDuplicateError
 
+logger = logging.getLogger(__name__)
+
 
 class ArchiveManager:
     """Manages cross-backend deduplication and download history in SQLite."""
@@ -28,6 +30,7 @@ class ArchiveManager:
             project_root = Path(__file__).resolve().parent.parent
             p = project_root / p
         self.db_path = p
+        self._wal_warning_emitted = False
         self._init_db()
         self.retry_pending()
 
@@ -52,9 +55,19 @@ class ArchiveManager:
 
     @contextmanager
     def _get_connection(self):
-        conn = sqlite3.connect(str(self.db_path))
-        conn.row_factory = sqlite3.Row
+        conn = sqlite3.connect(str(self.db_path), timeout=5.0)
         try:
+            conn.row_factory = sqlite3.Row
+            # busy_timeout first so the WAL switch itself can wait under contention.
+            conn.execute("PRAGMA busy_timeout=15000")
+            try:
+                conn.execute("PRAGMA journal_mode=WAL")
+            except sqlite3.OperationalError as exc:
+                # Read-only or WAL-incompatible storage still supports reads. Log
+                # once per manager; this runs for every query otherwise.
+                if not self._wal_warning_emitted:
+                    self._wal_warning_emitted = True
+                    logger.warning("Archive at %s stays in its current journal mode: %s", self.db_path, exc)
             with conn:
                 yield conn
         finally:

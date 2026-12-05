@@ -11,6 +11,8 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from anypic.downloader import Downloader, _domain_dir
@@ -114,3 +116,83 @@ if __name__ == "__main__":
 def test_anypic_downloader_suite():
     """AnyPic naming/dedup/slugs suite (ported from the standalone repo)."""
     assert main() == 0
+
+def test_download_many_exits_early_when_cancelled(tmp_path):
+    import threading
+
+    from anypic.models import ProbeInfo
+
+    dl = make_dl(tmp_path)
+    dl.cancel_event = threading.Event()
+    dl.cancel_event.set()
+
+    probes = [ProbeInfo(url="https://example.com/a.jpg")]
+    assert dl.download_many("https://example.com/page", probes) == []
+
+
+def test_download_file_removes_partial_file_when_cancelled_mid_chunk(tmp_path):
+    import threading
+
+    from types import SimpleNamespace
+
+    from anypic.httpclient import Fetcher, FetchError
+
+    cancel = threading.Event()
+
+    class FakeResponse:
+        status_code = 200
+
+        def iter_content(self, size):
+            yield b"first"
+            cancel.set()  # cancellation arrives after the first chunk is written
+            yield b"second"
+
+        def close(self):
+            pass
+
+    fetcher = Fetcher.__new__(Fetcher)
+    fetcher.cfg = SimpleNamespace(max_bytes=1024)
+    fetcher.get = lambda *a, **k: FakeResponse()
+
+    dest = tmp_path / "a.jpg"
+    with pytest.raises(FetchError, match="cancelled"):
+        fetcher.download_file("https://example.com/a.jpg", dest, cancel_event=cancel)
+    assert not dest.exists()
+    assert not (tmp_path / "a.jpg.part").exists()
+
+
+def test_fetcher_get_honours_cancel_before_network():
+    import threading
+
+    from anypic.httpclient import Fetcher, FetchError
+
+    fetcher = Fetcher.__new__(Fetcher)
+    fetcher.cancel_event = threading.Event()
+    fetcher.cancel_event.set()
+
+    with pytest.raises(FetchError, match="cancelled"):
+        fetcher.get("https://example.com/a.jpg")
+
+def test_resolve_groups_does_not_submit_when_cancelled():
+    import threading
+    from types import SimpleNamespace
+
+    from anypic.models import ImageCandidate
+    from anypic.pipeline import _resolve_groups
+
+    cancel = threading.Event()
+    cancel.set()
+
+    class Resolver:
+        def __init__(self):
+            self.fetcher = SimpleNamespace(cancel_event=cancel)
+            self.calls = []
+
+        def resolve_group(self, key, cands, referer):
+            self.calls.append(key)
+            return None
+
+    resolver = Resolver()
+    groups = {"a": [ImageCandidate(url="https://example.com/a.jpg")]}
+    assert _resolve_groups(groups, resolver, "https://example.com", workers=2) == []
+    assert resolver.calls == []

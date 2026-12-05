@@ -22,6 +22,7 @@ from core.router import URLRouter
 from core.terminal import MultiBarManager, Style, print_batch_summary
 from core.workers import run_blocking
 from core.exceptions import DownloadFailedError
+from core.failover import choose_failover
 from core.files import safe_name, contained_path
 
 logger = logging.getLogger(__name__)
@@ -147,34 +148,13 @@ class QueueDispatcher:
             except Exception:
                 if task.options.get('_is_failover'):
                     raise  # already a failover attempt; never chain further
-                # Engine failover chain, tried in order; each candidate must be
-                # registered, enabled for the failing engine, and must itself
-                # claim the URL (can_handle) before it is used.
-                failover_chain = {
-                    'gallery-dl': ('cyberdrop-dl', 'anypic-dl'),
-                    'cyberdrop-dl': ('gallery-dl', 'anypic-dl'),
-                    'yt-dlp': ('anypic-dl',),
-                    'anypic-dl': ('yt-dlp',),
-                }.get(backend_instance.name, ())
-                backends = getattr(self.router, 'backends', {})
-                backend_config = getattr(backend_instance, 'config', {})
-                fallback = None
-                for alternate in failover_chain:
-                    candidate = backends.get(alternate)
-                    setting = {
-                        'cyberdrop-dl': 'enable_failover_to_cyberdrop',
-                        'gallery-dl': 'enable_failover_to_gallerydl',
-                        'anypic-dl': 'enable_failover_to_anypic',
-                    }.get(alternate)
-                    if candidate is None or not backend_config.get(setting, True):
-                        continue
-                    try:
-                        if not candidate.can_handle(item.url):
-                            continue
-                    except Exception:
-                        continue
-                    fallback = candidate
-                    break
+                fallback = choose_failover(
+                    backend_instance.name,
+                    item.url,
+                    getattr(self.router, 'backends', {}),
+                    getattr(backend_instance, 'config', {}),
+                    already_failed_over=bool(task.options.get('_is_failover')),
+                )
                 if fallback is None:
                     raise
                 task.backend = fallback.name

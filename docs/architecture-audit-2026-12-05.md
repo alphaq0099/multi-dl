@@ -432,6 +432,28 @@ new regression tests. A verification pass then requested three narrow follow-ups
 Deferred to Wave 2: synchronous queue writes in GUI click handlers; a dedicated
 state-I/O executor if profiling shows thread-pool contention.
 
+### Wave 2 outcome (2026-12-05)
+
+- **Status owner** (`core/status.py`): explicit transition table + tolerant persisted
+  load; unknown/retired statuses become retryable `FAILED`; `PAUSED` removed.
+- **Settings registry** (`core/settings.py`): canonical engine limits/aliases and
+  credential env maps; dead `cyberdrop_dl` schema keys removed; shared
+  `core/backend_config.py` replaces four drifted sandbox loaders.
+- **Failover selector** (`core/failover.py`): dispatcher's live decision is pure and
+  tested; backend-level direct-API branches remain for Wave 3 deletion.
+- **Archive**: WAL + 15 s busy timeout, with graceful fallback when WAL is unavailable.
+- **AnyPic cancellation**: event flows through Fetcher/probe/download phases; queued
+  downloads and probes abort promptly and partial files are removed; the unbounded
+  worker-join remains intentionally unchanged (join-before-release invariant).
+- **GUI**: add/remove/retry/clear/start handlers and busy-branch enqueue use
+  `run_blocking`; remove failures are surfaced. Stats/archive renders remain sync.
+
+Verification: full suite **279 passed, 2 skipped in 41.85s**. Independent read-only
+review found two majors (sandbox encoding crash; anypic probe phase uncancelled) and
+four minor issues; all fixed. Follow-up coverage now includes UTF-16 sandbox handling,
+pre-submit probe cancellation, and mid-chunk `.part` cleanup; in-flight engine retries
+and an already-running Playwright render remain bounded by their own timeouts.
+
 ### Explicit non-goals
 - No directory renames, no over-abstraction of semantically different backends (e.g.
   Telegram/terabox files are not interchangeable), no rewriting working engine adapters.

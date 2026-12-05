@@ -30,6 +30,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 logger = logging.getLogger(__name__)
 
 from backends.base import BaseBackend
+from core.backend_config import load_modular_config
 from core.exceptions import DownloadFailedError, EngineNotFoundError
 from core.models import ArchiveEntry, DownloadProgress, DownloadTask, MediaType
 from core.storage import async_file_lock
@@ -242,21 +243,10 @@ class CyberdropDlBackend(BaseBackend):
 
     def _load_modular_config(self) -> None:
         """Loads and merges options from configs/cyberdrop-dl.json if present."""
-        cfg_path_str = self.config.get("config_file", "configs/cyberdrop-dl.json")
-        cfg_path = Path(cfg_path_str)
-        if not cfg_path.is_absolute():
-            project_root = Path(__file__).resolve().parent.parent
-            cfg_path = project_root / cfg_path
-
-        if cfg_path.exists():
-            try:
-                with open(cfg_path, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                    for k, v in data.items():
-                        if not k.startswith("//") and k not in self.config:
-                            self.config[k] = v
-            except Exception:
-                pass
+        load_modular_config(
+            self.config, "configs/cyberdrop-dl.json",
+            override_empty=False, label="cyberdrop-dl",
+        )
 
     def _resolve_executable(self) -> List[str]:
         """

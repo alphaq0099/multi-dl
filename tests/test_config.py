@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from core.config import ConfigManager, coerce_value
+from core.exceptions import ConfigError
 from core.queue_manager import QueueManager, extract_url_domain
 
 
@@ -345,3 +346,77 @@ def test_cross_directory_path_anchoring():
     assert URLRouter.detect_backend_name("https://hotpic2.cc/album/sample_album_123") == "cyberdrop-dl"
     assert URLRouter.detect_backend_name("https://www.hotpic2.cc/album/sample_album_123") == "cyberdrop-dl"
 
+
+def test_update_many_is_atomic(tmp_path):
+    """A bad value must leave every other setting unpersisted (no partial commit)."""
+    cfg_file = tmp_path / "config.json"
+    cm = ConfigManager(config_path=cfg_file)
+    original = cfg_file.read_text(encoding="utf-8")
+
+    with pytest.raises(ConfigError):
+        cm.update_many({
+            "general.download_dir": "elsewhere",
+            "general.concurrent_downloads": 0,  # schema requires a positive value
+        })
+
+    assert cfg_file.read_text(encoding="utf-8") == original
+    assert cm.get("general", "download_dir") == "downloads"
+
+    cm.update_many({
+        "general.download_dir": "elsewhere",
+        "general.concurrent_downloads": 5,
+    })
+    persisted = json.loads(cfg_file.read_text(encoding="utf-8"))
+    assert persisted["general"]["download_dir"] == "elsewhere"
+    assert persisted["general"]["concurrent_downloads"] == 5
+
+def test_update_many_rolls_back_when_save_fails(tmp_path, monkeypatch):
+    """A disk/save failure must not leave unpersisted values live in memory."""
+    cfg_file = tmp_path / "config.json"
+    cm = ConfigManager(config_path=cfg_file)
+    original = cfg_file.read_text(encoding="utf-8")
+
+    def boom(self):
+        raise ConfigError("disk full")
+
+    monkeypatch.setattr(ConfigManager, "save", boom)
+    with pytest.raises(ConfigError):
+        cm.update_many({
+            "general.download_dir": "elsewhere",
+            "general.concurrent_downloads": 7,
+        })
+
+    assert cm.get("general", "download_dir") == "downloads"
+    assert cm.get("general", "concurrent_downloads") == 3
+    assert cfg_file.read_text(encoding="utf-8") == original
+
+def test_update_many_rolls_back_secrets_when_public_write_fails(tmp_path, monkeypatch):
+    """A failed public write must also restore the already-written secrets file."""
+    import core.config as config_module
+
+    cfg_file = tmp_path / "config.json"
+    cm = ConfigManager(config_path=cfg_file)
+    cm.update_many({"network.proxy": "http://old:8080"})
+    secrets_file = cfg_file.with_suffix(".secrets.json")
+    old_secrets = secrets_file.read_text(encoding="utf-8")
+
+    real_write = config_module.atomic_json_write
+
+    def flaky(path, data):
+        if Path(path) == cfg_file:
+            raise ConfigError("public write failed")
+        return real_write(path, data)
+
+    monkeypatch.setattr(config_module, "atomic_json_write", flaky)
+    with pytest.raises(ConfigError):
+        cm.update_many({
+            "network.proxy": "http://new:8080",
+            "general.concurrent_downloads": 7,
+        })
+
+    assert cm.get_path("network.proxy") == "http://old:8080"
+    assert cm.get_path("general.concurrent_downloads") == 3
+    assert secrets_file.read_text(encoding="utf-8") == old_secrets
+
+    reloaded = ConfigManager(config_path=cfg_file)
+    assert reloaded.get_path("network.proxy") == "http://old:8080"

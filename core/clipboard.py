@@ -1,12 +1,16 @@
 """Clipboard auto-monitor, notification chimes, and failed-link recovery for MULTI_DOWNLOADER."""
 
+import asyncio
+import logging
 import re
 import sys
 import time
 from pathlib import Path
-from typing import List, Optional, Set
+from typing import Callable, List, Optional, Set
 
 from core.storage import file_lock, atomic_text_write
+
+logger = logging.getLogger(__name__)
 
 # Universal URL matcher
 URL_REGEX = re.compile(
@@ -223,3 +227,86 @@ class ClipboardWatcher:
                 play_chime()
 
         return new_urls
+
+
+class ClipboardWatcherController:
+    """Owns at most one clipboard polling loop and makes restart idempotent.
+
+    The GUI previously started a new ``create_task`` on every toggle-on while an
+    old loop could still be inside its sleep, which allowed two watchers to poll
+    the same clipboard and enqueue duplicate URLs. This controller is the single
+    owner of the loop task: ``start()`` refuses to run twice, ``stop()`` cancels
+    and awaits the task, and ``cancel()`` is a non-blocking shutdown for window
+    close.
+    """
+
+    def __init__(
+        self,
+        watcher_factory: Callable[[], "ClipboardWatcher"],
+        on_urls: Callable[[List[str]], None],
+        poll_interval: float = 0.4,
+    ):
+        self._watcher_factory = watcher_factory
+        self._on_urls = on_urls
+        self._poll_interval = max(0.05, poll_interval)
+        self._task: Optional[asyncio.Task] = None
+        self._stopping: Optional[asyncio.Future] = None
+        self._closed = False
+
+    @property
+    def running(self) -> bool:
+        return self._task is not None and not self._task.done()
+
+    async def start(self) -> bool:
+        """Start the single loop, waiting for any in-flight stop to finish first."""
+        if self._stopping is not None:
+            await asyncio.gather(self._stopping, return_exceptions=True)
+        if self._closed or self.running:
+            return False
+        self._task = asyncio.create_task(self._loop())
+        return True
+
+    def cancel(self) -> None:
+        """Cancel the loop without awaiting (safe for window/program shutdown)."""
+        self._closed = True
+        task, self._task = self._task, None
+        if task is not None:
+            task.cancel()
+
+    async def shutdown(self, timeout: float = 2.0) -> None:
+        """Permanently stop the watcher; later start() calls return False."""
+        self._closed = True
+        await self.stop(timeout)
+
+    async def stop(self, timeout: float = 2.0) -> None:
+        """Cancel and await the loop; start() waits for this to finish."""
+        task = self._task
+        if task is None:
+            return
+        task.cancel()
+        stopper = asyncio.ensure_future(
+            asyncio.wait_for(asyncio.gather(task, return_exceptions=True), timeout)
+        )
+        self._stopping = stopper
+        try:
+            await stopper
+        except asyncio.TimeoutError:
+            logger.warning("Clipboard watcher did not stop within %.1fs", timeout)
+        finally:
+            if self._stopping is stopper:
+                self._stopping = None
+            if self._task is task and task.done():
+                self._task = None
+
+    async def _loop(self) -> None:
+        watcher = self._watcher_factory()
+        while True:
+            try:
+                new_urls = watcher.poll_new_urls()
+                if new_urls:
+                    self._on_urls(new_urls)
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.exception("Clipboard watcher poll failed")
+            await asyncio.sleep(self._poll_interval)

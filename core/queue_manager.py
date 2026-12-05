@@ -218,6 +218,25 @@ class QueueManager:
             self.save()
 
     @transaction
+    def release_claim(self, item_id: str) -> bool:
+        """Requeue an item this process claimed but never handed to a worker.
+
+        Safe to call after cancellation during the claim write: it only acts when
+        the persisted status is DOWNLOADING and this process still owns the item,
+        so another process's active claim is never stolen.
+        """
+        item = self._items.get(item_id)
+        if item is None or item.status != TaskStatus.DOWNLOADING:
+            return False
+        if self._owners.get(item_id) != os.getpid():
+            return False
+        item.status = TaskStatus.QUEUED
+        item.error_message = 'Interrupted; ready to resume'
+        self._owners.pop(item_id, None)
+        self.save()
+        return True
+
+    @transaction
     def retry_failed(self) -> int:
         """Resets all failed items back to QUEUED status and clears error messages."""
         count = 0

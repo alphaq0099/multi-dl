@@ -90,7 +90,8 @@ def test_canvas_preserves_width_height_and_footer(monkeypatch, columns, rows):
         assert '1 failed' in text
 
 
-def test_queue_displays_guard_reason_and_protects_repeated_urls(tmp_path):
+@pytest.mark.asyncio
+async def test_queue_displays_guard_reason_and_protects_repeated_urls(tmp_path):
     config = ConfigManager(tmp_path / 'config.json')
     queue = QueueManager(tmp_path / 'queue.json')
     first = queue.add('https://danbooru.donmai.us/posts/1/', backend='gallery-dl')
@@ -102,7 +103,7 @@ def test_queue_displays_guard_reason_and_protects_repeated_urls(tmp_path):
     dispatcher._active_engine_counts = {'gallery-dl': 1}
     dispatcher._scheduler_limits = {'gallery-dl': 1}
     display = MultiBarManager(max_slots=3, is_tty=False)
-    dispatcher._sync_pending_display(display)
+    await dispatcher._sync_pending_display(display)
     reasons = {item[1]: item[2] for item in display._pending_items}
     assert reasons[first.url] == 'Same URL already active'
     assert reasons[third.url] == 'Waiting for gallery-dl worker'

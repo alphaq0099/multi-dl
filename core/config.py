@@ -6,6 +6,7 @@ dot-notation access, type coercion, and per-backend isolation.
 
 import copy
 import json
+import logging
 import os
 import math
 from pathlib import Path
@@ -13,7 +14,9 @@ import shutil
 from typing import Any, Dict, Optional
 
 from core.exceptions import ConfigError
-from core.storage import atomic_json_write, file_lock
+from core.storage import atomic_json_write, atomic_text_write, file_lock
+
+logger = logging.getLogger(__name__)
 
 
 def coerce_value(val: Any) -> Any:
@@ -329,13 +332,48 @@ class ConfigManager:
 
     def set(self, section: str, key: str, value: Any) -> None:
         """Set a configuration option in memory and persist it."""
+        self.update_many({f"{section}.{key}": value})
+
+    def update_many(self, updates: Dict[str, Any]) -> None:
+        """Validate and persist several dotted-path settings as one transaction.
+
+        Either every value is applied and written once, or nothing changes.
+        Used by the GUI settings form so a bad later value cannot leave a
+        half-applied configuration on disk.
+        """
         candidate = copy.deepcopy(self._data)
-        candidate.setdefault(section, {})[key] = value
+        for path, value in updates.items():
+            section, _, key = path.partition('.')
+            if not section or not key:
+                raise ConfigError(f"Invalid setting path: {path}")
+            current = candidate.get(section)
+            if not isinstance(current, dict):
+                current = {}
+                candidate[section] = current
+            current[key] = value
         self.validate(candidate)
-        if section not in self._data or not isinstance(self._data[section], dict):
-            self._data[section] = {}
-        self._data[section][key] = value
-        self.save()
+        private_path = self.config_path.with_suffix('.secrets.json')
+        snapshots = {}
+        for path in (self.config_path, private_path):
+            try:
+                snapshots[path] = path.read_text(encoding='utf-8')
+            except OSError:
+                snapshots[path] = None
+        previous = self._data
+        self._data = candidate
+        try:
+            self.save()
+        except BaseException:
+            self._data = previous
+            for path, payload in snapshots.items():
+                try:
+                    if payload is None:
+                        path.unlink(missing_ok=True)
+                    else:
+                        atomic_text_write(path, payload)
+                except OSError:
+                    logger.exception("Could not roll back configuration file %s", path)
+            raise
 
     FLAT_KEY_ALIASES: Dict[str, str] = {
         "max_per_domain": "domain_limits.max_per_domain",

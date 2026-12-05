@@ -7,6 +7,7 @@ multi-stream progress bars, and generates post-batch summary cards.
 
 import asyncio
 import inspect
+import logging
 from collections import Counter
 from pathlib import Path
 import time
@@ -22,6 +23,8 @@ from core.terminal import MultiBarManager, Style, print_batch_summary
 from core.workers import run_blocking
 from core.exceptions import DownloadFailedError
 from core.files import safe_name, contained_path
+
+logger = logging.getLogger(__name__)
 
 
 class QueueDispatcher:
@@ -96,13 +99,13 @@ class QueueDispatcher:
         is_container = URLRouter.is_container_url(item.url, item.backend)
 
         if archive_enabled and dedup_by_url and not force_download and not is_container:
-            existing_entry = self.archive.get_by_url(item.url, item.backend)
+            existing_entry = await run_blocking(self.archive.get_by_url, item.url, item.backend)
             if existing_entry:
                 verify_exists = bool(self.config.get("archive", "verify_file_exists", True))
                 file_on_disk = Path(existing_entry.file_path).exists()
                 if not verify_exists or file_on_disk:
                     clean_display = existing_entry.file_name or Path(existing_entry.file_path).name
-                    self.queue_manager.mark_status(item.id, TaskStatus.SKIPPED)
+                    await run_blocking(self.queue_manager.mark_status, item.id, TaskStatus.SKIPPED)
                     multi_bar.finish_slot(slot_id, f"~{clean_display}", status_type="skipped")
                     return True, True, 0, None, clean_display
 
@@ -188,7 +191,7 @@ class QueueDispatcher:
 
             all_skipped = bool((entry.metadata or {}).get("all_skipped", False))
             if all_skipped:
-                self.queue_manager.mark_status(item.id, TaskStatus.SKIPPED)
+                await run_blocking(self.queue_manager.mark_status, item.id, TaskStatus.SKIPPED)
                 multi_bar.finish_slot(slot_id, clean_display_path, status_type="skipped")
                 return True, True, 0, None, clean_display_path
 
@@ -205,7 +208,7 @@ class QueueDispatcher:
                         await run_blocking(defer, entry)
                     raise DownloadFailedError('File saved, but download history could not be written; check archive access.') from exc
 
-            self.queue_manager.mark_status(item.id, TaskStatus.COMPLETED)
+            await run_blocking(self.queue_manager.mark_status, item.id, TaskStatus.COMPLETED)
             multi_bar.finish_slot(slot_id, clean_display_path, status_type="completed")
 
             file_size = entry.file_size or 0
@@ -222,15 +225,16 @@ class QueueDispatcher:
             return True, False, file_size, None, clean_display_path
 
         except asyncio.CancelledError:
-            self.queue_manager.mark_status(item.id, TaskStatus.QUEUED, error='Interrupted; ready to resume')
+            await run_blocking(self.queue_manager.mark_status, item.id, TaskStatus.QUEUED,
+                               error='Interrupted; ready to resume')
             raise
         except Exception as e:
             err_msg = str(e)
-            self.queue_manager.mark_status(item.id, TaskStatus.FAILED, error=err_msg)
+            await run_blocking(self.queue_manager.mark_status, item.id, TaskStatus.FAILED, error=err_msg)
             multi_bar.finish_slot(slot_id, item.url, status_type="failed", error_msg=err_msg)
             return False, False, 0, err_msg, None
 
-    def _sync_pending_display(self, multi_bar: MultiBarManager) -> None:
+    async def _sync_pending_display(self, multi_bar: MultiBarManager) -> None:
         """Feeds upcoming unstarted queue items to MultiBarManager for stationary rendering."""
         try:
             pending = []
@@ -238,8 +242,9 @@ class QueueDispatcher:
             domains = getattr(self, '_active_domain_counts', {})
             limits = getattr(self, '_scheduler_limits', {})
             domain_limit = getattr(self, '_scheduler_domain_limit', 999)
-            active_urls = {item.url for item in self.queue_manager.list_all(TaskStatus.DOWNLOADING)}
-            for item in self.queue_manager.get_pending_items():
+            active_items = await run_blocking(self.queue_manager.list_all, TaskStatus.DOWNLOADING)
+            active_urls = {item.url for item in active_items}
+            for item in await run_blocking(self.queue_manager.get_pending_items):
                 backend = item.backend or 'auto'
                 if item.url in active_urls:
                     reason = 'Same URL already active'
@@ -269,7 +274,7 @@ class QueueDispatcher:
         # Batch link ingestion with pre-routing
         self._engine_semaphores = {}
         if urls:
-            self.queue_manager.add_batch(urls, options=options)
+            await run_blocking(self.queue_manager.add_batch, urls, options=options)
 
         max_concurrent = concurrency or self.config.get("general", "concurrent_downloads", 3)
         max_concurrent = max(1, min(max_concurrent, 16))
@@ -314,12 +319,12 @@ class QueueDispatcher:
         except Exception:
             pass
 
-        total_batch_items = self.queue_manager.count_remaining()
+        total_batch_items = await run_blocking(self.queue_manager.count_remaining)
 
         multi_bar = tracker if tracker is not None else MultiBarManager(max_slots=max_concurrent)
         if hasattr(multi_bar, "set_queue_counts"):
             multi_bar.set_queue_counts(remaining=total_batch_items, completed=0, failed=0)
-        self._sync_pending_display(multi_bar)
+        await self._sync_pending_display(multi_bar)
 
         start_time = time.time()
         succeeded = 0
@@ -336,11 +341,13 @@ class QueueDispatcher:
         self._active_engine_counts, self._active_domain_counts = active_engine_counts, active_domain_counts
         self._scheduler_limits, self._scheduler_domain_limit = engine_limits, max_domain
 
+        pending_claim: Optional[QueueItem] = None
         try:
             while True:
                 # Dispatch new tasks while slots are open
                 while len(active_tasks) < max_concurrent:
-                    item = self.queue_manager.get_next_eligible(
+                    item = await run_blocking(
+                        self.queue_manager.get_next_eligible,
                         active_engine_counts=active_engine_counts,
                         engine_limits=engine_limits,
                         active_domain_counts=active_domain_counts,
@@ -349,7 +356,9 @@ class QueueDispatcher:
                     if not item:
                         break
 
-                    if self.queue_manager.mark_status(item.id, TaskStatus.DOWNLOADING) is False:
+                    pending_claim = item
+                    if await run_blocking(self.queue_manager.mark_status, item.id, TaskStatus.DOWNLOADING) is False:
+                        pending_claim = None
                         continue
                     engine_name = item.backend or "auto"
                     domain_name = extract_url_domain(item.url)
@@ -369,25 +378,30 @@ class QueueDispatcher:
                         completed=succeeded, skipped=skipped,
                         failed=failed,
                     )
-                    self._sync_pending_display(multi_bar)
 
                     async def _task_wrapper(q_item=item, sid=slot_id, eng=engine_name, dom=domain_name):
                         try:
                             ok, was_sk, sz, er, saved_p = await self._execute_item(q_item, sid, multi_bar)
                             return ok, was_sk, sz, er, q_item.url, saved_p
                         except asyncio.CancelledError:
-                            self.queue_manager.mark_status(q_item.id, TaskStatus.QUEUED, error='Interrupted; ready to resume')
+                            await run_blocking(self.queue_manager.mark_status, q_item.id, TaskStatus.QUEUED,
+                                               error='Interrupted; ready to resume')
                             raise
                         except Exception as exc:
-                            self.queue_manager.mark_status(q_item.id, TaskStatus.FAILED, error=str(exc))
+                            await run_blocking(self.queue_manager.mark_status, q_item.id, TaskStatus.FAILED,
+                                               error=str(exc))
                             return False, False, 0, str(exc), q_item.url, None
                         finally:
                             active_engine_counts[eng] = max(0, active_engine_counts.get(eng, 1) - 1)
                             if dom:
                                 active_domain_counts[dom] = max(0, active_domain_counts.get(dom, 1) - 1)
 
+                    # Hand ownership to the task before any further await so a
+                    # cancellation can never leave a claimed item orphaned.
                     t = asyncio.create_task(_task_wrapper())
                     active_tasks.add(t)
+                    pending_claim = None
+                    await self._sync_pending_display(multi_bar)
 
                 if not active_tasks:
                     # No running tasks and no eligible items in queue
@@ -422,13 +436,19 @@ class QueueDispatcher:
                         completed=succeeded, skipped=skipped,
                         failed=failed,
                     )
-                    self._sync_pending_display(multi_bar)
+                    await self._sync_pending_display(multi_bar)
 
         finally:
             for task in active_tasks:
                 task.cancel()
             if active_tasks:
                 await asyncio.gather(*active_tasks, return_exceptions=True)
+            if pending_claim is not None:
+                try:
+                    await run_blocking(self.queue_manager.release_claim, pending_claim.id)
+                except BaseException:
+                    logger.warning("Could not release claimed queue item %s", pending_claim.id, exc_info=True)
+                pending_claim = None
             multi_bar.close()
             for backend in getattr(self.router, 'backends', {}).values():
                 close = getattr(backend, 'close', None)
@@ -465,11 +485,11 @@ class QueueDispatcher:
             )
 
         if failed_items:
-            save_failed_urls([u for u, _ in failed_items if u != "Task"])
+            await run_blocking(save_failed_urls, [u for u, _ in failed_items if u != "Task"])
 
         silent_run = any(
             bool((item.options or {}).get("no_sound"))
-            for item in self.queue_manager.list_all()
+            for item in await run_blocking(self.queue_manager.list_all)
         )
         if succeeded > 0 and not silent_run and getattr(self.config, "notifications_enabled", self.config.get("general", "play_sound", True)):
             play_chime()
@@ -495,9 +515,9 @@ class QueueDispatcher:
         self._engine_semaphores = {}
         max_concurrent = min(16, max(1, int(self.config.get("general", "concurrent_downloads", 3))))
         multi_bar = MultiBarManager(max_slots=max_concurrent)
-        total_initial = self.queue_manager.count_remaining()
+        total_initial = await run_blocking(self.queue_manager.count_remaining)
         multi_bar.set_queue_counts(remaining=total_initial, completed=0, failed=0)
-        self._sync_pending_display(multi_bar)
+        await self._sync_pending_display(multi_bar)
 
         active_engine_counts: Dict[str, int] = Counter()
         active_domain_counts: Dict[str, int] = Counter()
@@ -520,9 +540,9 @@ class QueueDispatcher:
                 if new_urls:
                     for u in new_urls:
                         eng_name = URLRouter.detect_backend_name(u)
-                        self.queue_manager.add(u, backend=eng_name)
+                        await run_blocking(self.queue_manager.add, u, backend=eng_name)
 
-                    q_pending = self.queue_manager.count_remaining()
+                    q_pending = await run_blocking(self.queue_manager.count_remaining)
                     active_count = len(active_tasks)
                     rem = q_pending + active_count
                     multi_bar.set_queue_counts(
@@ -530,7 +550,7 @@ class QueueDispatcher:
                         completed=succeeded, skipped=skipped,
                         failed=failed,
                     )
-                    self._sync_pending_display(multi_bar)
+                    await self._sync_pending_display(multi_bar)
                     new_item_event.set()
 
                 await asyncio.sleep(0.3)
@@ -538,42 +558,49 @@ class QueueDispatcher:
         poller_task = asyncio.create_task(_poller_task())
         stop_waiter = asyncio.create_task(stop_event.wait())
         event_waiter = None
+        pending_claim: Optional[QueueItem] = None
 
         try:
             while not stop_event.is_set():
                 # 1. Dispatch tasks to open worker slots
                 while len(active_tasks) < max_concurrent:
-                    item = self.queue_manager.get_next_eligible(
-                        active_engine_counts, engine_limits=self.config.engine_limits,
+                    item = await run_blocking(
+                        self.queue_manager.get_next_eligible,
+                        active_engine_counts,
+                        engine_limits=self.config.engine_limits,
                         active_domain_counts=active_domain_counts,
-                        max_per_domain=self.config.get_max_per_domain())
+                        max_per_domain=self.config.get_max_per_domain(),
+                    )
                     if not item:
                         break
 
-                    if self.queue_manager.mark_status(item.id, TaskStatus.DOWNLOADING) is False:
+                    pending_claim = item
+                    if await run_blocking(self.queue_manager.mark_status, item.id, TaskStatus.DOWNLOADING) is False:
+                        pending_claim = None
                         continue
                     eng = item.backend or "auto"
                     active_engine_counts[eng] = active_engine_counts.get(eng, 0) + 1
                     domain = extract_url_domain(item.url)
                     active_domain_counts[domain] += 1
                     slot_id = multi_bar.assign_slot(item.id, eng, item.url)
-                    rem = self.queue_manager.count_remaining() + len(active_tasks) + 1
+                    rem = await run_blocking(self.queue_manager.count_remaining) + len(active_tasks) + 1
                     multi_bar.set_queue_counts(
                         remaining=rem,
                         completed=succeeded, skipped=skipped,
                         failed=failed,
                     )
-                    self._sync_pending_display(multi_bar)
 
                     async def _task_wrapper(q_item=item, sid=slot_id, b_eng=eng, dom=domain):
                         try:
                             ok, was_sk, sz, er, disp_p = await self._execute_item(q_item, sid, multi_bar)
                             return ok, was_sk, sz, er, q_item.url, disp_p
                         except asyncio.CancelledError:
-                            self.queue_manager.mark_status(q_item.id, TaskStatus.QUEUED, error='Interrupted; ready to resume')
+                            await run_blocking(self.queue_manager.mark_status, q_item.id, TaskStatus.QUEUED,
+                                               error='Interrupted; ready to resume')
                             raise
                         except Exception as exc:
-                            self.queue_manager.mark_status(q_item.id, TaskStatus.FAILED, error=str(exc))
+                            await run_blocking(self.queue_manager.mark_status, q_item.id, TaskStatus.FAILED,
+                                               error=str(exc))
                             return False, False, 0, str(exc), q_item.url, None
                         finally:
                             active_engine_counts[b_eng] = max(0, active_engine_counts.get(b_eng, 1) - 1)
@@ -581,6 +608,8 @@ class QueueDispatcher:
 
                     t = asyncio.create_task(_task_wrapper())
                     active_tasks.add(t)
+                    pending_claim = None
+                    await self._sync_pending_display(multi_bar)
 
                 # 2. Wait for either a worker to complete OR a new link to be copied OR timeout
                 if active_tasks:
@@ -615,13 +644,13 @@ class QueueDispatcher:
                                 failed += 1
                                 failed_items.append(("Task", str(e)))
 
-                            rem = self.queue_manager.count_remaining() + len(active_tasks)
+                            rem = await run_blocking(self.queue_manager.count_remaining) + len(active_tasks)
                             multi_bar.set_queue_counts(
                                 remaining=rem,
                                 completed=succeeded, skipped=skipped,
                                 failed=failed,
                             )
-                            self._sync_pending_display(multi_bar)
+                            await self._sync_pending_display(multi_bar)
                 else:
                     # Idle: wait for poller to signal a new item
                     try:
@@ -639,10 +668,16 @@ class QueueDispatcher:
                 t.cancel()
             await asyncio.gather(poller_task, stop_waiter, *active_tasks,
                                  *([event_waiter] if event_waiter is not None else []), return_exceptions=True)
+            if pending_claim is not None:
+                try:
+                    await run_blocking(self.queue_manager.release_claim, pending_claim.id)
+                except BaseException:
+                    logger.warning("Could not release claimed queue item %s", pending_claim.id, exc_info=True)
+                pending_claim = None
             multi_bar.close()
 
             if failed_items:
-                save_failed_urls([u for u, _ in failed_items if u != "Task"])
+                await run_blocking(save_failed_urls, [u for u, _ in failed_items if u != "Task"])
 
             if succeeded > 0 and getattr(self.config, "notifications_enabled", self.config.get("general", "play_sound", True)):
                 play_chime()

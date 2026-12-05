@@ -1,9 +1,17 @@
 """Unit tests for core/clipboard.py: clipboard watcher, URL extractor, and failed link storage."""
 
 from unittest.mock import patch
+import asyncio
 import pytest
 
-from core.clipboard import ClipboardWatcher, clear_failed_urls, extract_urls, load_failed_urls, save_failed_urls
+from core.clipboard import (
+    ClipboardWatcher,
+    ClipboardWatcherController,
+    clear_failed_urls,
+    extract_urls,
+    load_failed_urls,
+    save_failed_urls,
+)
 
 
 def test_extract_urls():
@@ -124,3 +132,152 @@ def test_clipboard_history_storage(tmp_path, monkeypatch):
     assert len(loaded) == 2
     assert loaded[0] == "https://example.com/item1"
     assert loaded[1] == "https://example.com/item2"
+
+@pytest.mark.asyncio
+async def test_watcher_controller_start_is_idempotent_and_restartable():
+    polls = []
+
+    class FakeWatcher:
+        def poll_new_urls(self):
+            polls.append(True)
+            return []
+
+    controller = ClipboardWatcherController(
+        watcher_factory=lambda: FakeWatcher(),
+        on_urls=lambda urls: None,
+        poll_interval=0.01,
+    )
+
+    assert await controller.start() is True
+    assert await controller.start() is False  # no second loop while one is running
+    await asyncio.sleep(0.03)
+    assert controller.running
+
+    await controller.stop()
+    assert not controller.running
+
+    assert await controller.start() is True  # restart is allowed after a clean stop
+    await asyncio.sleep(0.03)
+    await controller.stop()
+    assert len(polls) >= 2
+
+
+@pytest.mark.asyncio
+async def test_watcher_controller_start_waits_for_inflight_stop():
+    started = asyncio.Event()
+    finalized = asyncio.Event()
+    loops = {"n": 0}
+
+    async def sticky_loop():
+        loops["n"] += 1
+        started.set()
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            await asyncio.sleep(0.05)  # simulate a slow poll cleanup
+            raise
+        finally:
+            finalized.set()
+
+    controller = ClipboardWatcherController(
+        watcher_factory=lambda: None,
+        on_urls=lambda urls: None,
+        poll_interval=0.01,
+    )
+    controller._loop = sticky_loop
+
+    assert await controller.start() is True
+    await started.wait()
+    stop_task = asyncio.create_task(controller.stop())
+    await asyncio.sleep(0.01)
+    assert not finalized.is_set()
+
+    assert await controller.start() is True  # must wait for the old loop to finish
+    assert finalized.is_set()
+    await asyncio.sleep(0)
+    assert loops["n"] == 2
+    await stop_task
+    await controller.stop()
+
+
+@pytest.mark.asyncio
+async def test_watcher_controller_dispatches_batches_and_survives_poll_errors():
+    seen = []
+    calls = {"n": 0}
+
+    class FlakyWatcher:
+        def poll_new_urls(self):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise OSError("clipboard busy")
+            if calls["n"] == 2:
+                return ["https://example.com/a"]
+            if calls["n"] == 3:
+                return ["https://example.com/b"]
+            return []
+
+    controller = ClipboardWatcherController(
+        watcher_factory=lambda: FlakyWatcher(),
+        on_urls=seen.extend,
+        poll_interval=0.01,
+    )
+    await controller.start()
+    for _ in range(200):
+        if len(seen) >= 2:
+            break
+        await asyncio.sleep(0.005)
+    await controller.stop()
+
+    assert seen == ["https://example.com/a", "https://example.com/b"]
+
+
+@pytest.mark.asyncio
+async def test_watcher_controller_cancel_stops_loop():
+    class FakeWatcher:
+        def poll_new_urls(self):
+            return []
+
+    controller = ClipboardWatcherController(
+        watcher_factory=lambda: FakeWatcher(),
+        on_urls=lambda urls: None,
+        poll_interval=0.01,
+    )
+    await controller.start()
+    task = controller._task
+    await asyncio.sleep(0.01)
+    controller.cancel()
+    await asyncio.sleep(0)
+    assert task is not None and task.cancelled()
+    assert not controller.running
+
+@pytest.mark.asyncio
+async def test_watcher_controller_shutdown_blocks_suspended_start():
+    """A start() waiting on an in-flight stop must not resurrect the loop after shutdown."""
+    started = asyncio.Event()
+
+    async def sticky_loop():
+        started.set()
+        try:
+            await asyncio.sleep(10)
+        except asyncio.CancelledError:
+            await asyncio.sleep(0.05)
+            raise
+
+    controller = ClipboardWatcherController(
+        watcher_factory=lambda: None,
+        on_urls=lambda urls: None,
+        poll_interval=0.01,
+    )
+    controller._loop = sticky_loop
+
+    assert await controller.start() is True
+    await started.wait()
+    stop_task = asyncio.create_task(controller.stop())
+    await asyncio.sleep(0.01)
+    start_task = asyncio.create_task(controller.start())  # suspends on _stopping
+    await asyncio.sleep(0.01)
+
+    await controller.shutdown()
+    assert await start_task is False
+    assert not controller.running
+    await stop_task

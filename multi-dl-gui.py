@@ -111,13 +111,14 @@ logger = logging.getLogger("MultiDlGUI")
 
 # Multi-Downloader Core Modules
 from core.archive import ArchiveManager
-from core.clipboard import ClipboardWatcher, load_failed_urls
+from core.clipboard import ClipboardWatcher, ClipboardWatcherController, load_failed_urls
 from core.config import ConfigManager
 from core.dispatcher import QueueDispatcher
 from core.gui_tracker import GuiMultiBarTracker, format_bytes, format_dual_bytes
 from core.models import ArchiveEntry, TaskStatus
 from core.queue_manager import QueueManager
 from core.router import URLRouter
+from core.workers import run_blocking
 
 # --- Color Theme Palette ---
 BG_COLOR = "#121214"
@@ -187,8 +188,6 @@ async def main(page: ft.Page):
     # State tracking
     is_downloading = False
     active_download_tasks: Set[asyncio.Task] = set()
-    clipboard_watcher_running = False
-    clipboard_stop_event = asyncio.Event()
     focused_textfield: Optional[ft.TextField] = None
 
     # Safe Control Update Helper
@@ -1231,24 +1230,27 @@ async def main(page: ft.Page):
             show_toast("Save settings after the active batch finishes.", is_error=True)
             return
         try:
-            config.set("general", "download_dir", cfg_dl_dir.value.strip())
-            config.set("general", "concurrent_downloads", int(cfg_concurrency.value))
-            config.set("general", "notifications", cfg_notifications.value)
-            config.set("general", "play_sound", cfg_notifications.value)
-            config.set("general", "organize_by_backend", cfg_organize_backend.value)
-            config.set("general", "organize_by_site", cfg_organize_site.value)
-
-            proxy_val = cfg_proxy.value.strip() if cfg_proxy.value else None
-            config.set("network", "proxy", proxy_val)
-
-            config.set("yt_dlp", "preferred_resolution", cfg_ytdlp_res.value)
-            config.set("yt_dlp", "sponsorblock", cfg_ytdlp_sponsor.value)
-            config.set("gallery_dl", "fallback_browser_cookies", cfg_gdl_cookies.value)
-            config.set("terabox_dl", "ndus_cookie", cfg_terabox_ndus.value.strip())
-            config.set("telegram_dl", "api_id", cfg_tg_api_id.value.strip())
-            config.set("telegram_dl", "api_hash", cfg_tg_api_hash.value.strip())
-
-            config.save()
+            await run_blocking(config.update_many, {
+                "general.download_dir": cfg_dl_dir.value.strip(),
+                "general.concurrent_downloads": int(cfg_concurrency.value),
+                "general.notifications": cfg_notifications.value,
+                "general.play_sound": cfg_notifications.value,
+                "general.organize_by_backend": cfg_organize_backend.value,
+                "general.organize_by_site": cfg_organize_site.value,
+                "network.proxy": cfg_proxy.value.strip() if cfg_proxy.value else None,
+                "yt_dlp.preferred_resolution": cfg_ytdlp_res.value,
+                "yt_dlp.sponsorblock": cfg_ytdlp_sponsor.value,
+                "gallery_dl.fallback_browser_cookies": cfg_gdl_cookies.value,
+                "terabox_dl.ndus_cookie": cfg_terabox_ndus.value.strip(),
+                "telegram_dl.api_id": cfg_tg_api_id.value.strip(),
+                "telegram_dl.api_hash": cfg_tg_api_hash.value.strip(),
+            })
+            if is_downloading:
+                # A watcher-triggered download started while we saved. Keep the
+                # active dispatcher/backends intact; the new settings apply on
+                # the next launch (or next explicit save when idle).
+                show_toast("Settings saved. Restart to apply them to the active download.", is_success=True)
+                return
             for backend in router.backends.values():
                 if hasattr(backend, 'close'):
                     await backend.close()
@@ -1329,31 +1331,24 @@ async def main(page: ft.Page):
     # ----------------------------------------------------
     # Clipboard Auto-Watcher Task
     # ----------------------------------------------------
-    async def clipboard_watcher_loop():
-        nonlocal clipboard_watcher_running
-        watcher = ClipboardWatcher(poll_interval=0.4, play_sound=config.notifications_enabled)
-        show_toast("Clipboard Auto-Watcher is now ACTIVE. Copied media links will download automatically.", is_success=True)
+    def _on_watcher_urls(new_urls: List[str]) -> None:
+        show_toast(f"Detected copied link: {new_urls[0]}", is_success=True)
+        asyncio.create_task(trigger_download(new_urls))
 
-        try:
-            while not clipboard_stop_event.is_set():
-                new_urls = watcher.poll_new_urls()
-                if new_urls:
-                    show_toast(f"Detected copied link: {new_urls[0]}", is_success=True)
-                    asyncio.create_task(trigger_download(new_urls))
-                await asyncio.sleep(0.4)
-        except asyncio.CancelledError:
-            pass
-        finally:
-            clipboard_watcher_running = False
+    watcher_controller = ClipboardWatcherController(
+        watcher_factory=lambda: ClipboardWatcher(
+            poll_interval=0.4, play_sound=config.notifications_enabled
+        ),
+        on_urls=_on_watcher_urls,
+        poll_interval=0.4,
+    )
 
     async def on_watcher_switch_change(e):
-        nonlocal clipboard_watcher_running, clipboard_stop_event
         if watcher_switch.value:
-            clipboard_watcher_running = True
-            clipboard_stop_event.clear()
-            asyncio.create_task(clipboard_watcher_loop())
+            if await watcher_controller.start():
+                show_toast("Clipboard Auto-Watcher is now ACTIVE. Copied media links will download automatically.", is_success=True)
         else:
-            clipboard_stop_event.set()
+            await watcher_controller.stop()
             show_toast("Clipboard Auto-Watcher stopped.")
 
     watcher_switch.on_change = on_watcher_switch_change
@@ -1394,7 +1389,7 @@ async def main(page: ft.Page):
     )
 
     async def close_downloads(e=None):
-        clipboard_stop_event.set()
+        await watcher_controller.shutdown()
         tasks = list(active_download_tasks)
         for task in tasks:
             task.cancel()

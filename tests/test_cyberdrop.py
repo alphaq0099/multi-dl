@@ -238,6 +238,8 @@ async def test_cyberdrop_command_flags(monkeypatch, tmp_path):
     assert "--delete-empty-folders" in executed_cmd
     assert "--rate-limit" in executed_cmd
     assert "15" in executed_cmd
+    assert "--no-update-check" in executed_cmd
+    assert "--min-free-space" in executed_cmd
 
 
 def test_router_gallerydl_primary_lockers():
@@ -295,6 +297,57 @@ async def test_cyberdrop_partial_failure_triggers_gallerydl_failover(monkeypatch
         result = await backend.download(task)
         assert result.backend == "gallery-dl"
         mock_gdl_instance.download.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_cyberdrop_zero_files_triggers_gallerydl_failover(monkeypatch, tmp_path):
+    backend = CyberdropDlBackend({"enable_failover_to_gallerydl": True})
+    task = DownloadTask(
+        url="https://hotpic.cc/album/sample123",
+        backend="cyberdrop-dl",
+        output_dir=str(tmp_path),
+    )
+
+    mock_proc = MagicMock()
+    mock_proc.returncode = 0
+    mock_proc.stdout.readline = AsyncMock(side_effect=[
+        b"INFO Scraping https://hotpic.cc/album/sample123\n",
+        b"INFO Finished downloading. Enjoy :)\n",
+        b"",
+    ])
+    mock_proc.wait = AsyncMock()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=mock_proc))
+
+    mock_gdl_instance = MagicMock()
+    mock_gdl_instance.can_handle.return_value = True
+    mock_entry = MagicMock(file_path=str(tmp_path / "fallback.mp4"), backend="gallery-dl")
+    mock_gdl_instance.download = AsyncMock(return_value=mock_entry)
+
+    with patch("backends.gallerydl_backend.GalleryDlBackend", return_value=mock_gdl_instance):
+        result = await backend.download(task)
+        assert result.backend == "gallery-dl"
+        mock_gdl_instance.download.assert_called_once()
+
+
+def test_clean_cyberdrop_error():
+    from backends.cyberdrop_backend import _clean_cyberdrop_error
+
+    noisy_lines = [
+        "INFO Starting CDL...",
+        "ERROR Download Failed: (Insufficient Free Space)",
+        "INFO Checking for updates...",
+        "WARNING A new version is available: 10.16.0",
+        "INFO ------------------------------",
+        "INFO Closing program...",
+        "INFO Finished downloading. Enjoy :)",
+    ]
+    cleaned = _clean_cyberdrop_error(noisy_lines)
+    assert "Insufficient Free Space" in cleaned
+    assert "Checking for updates" not in cleaned
+    assert "Closing program" not in cleaned
+    assert "Enjoy :)" not in cleaned
+
 
 
 

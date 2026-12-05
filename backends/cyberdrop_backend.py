@@ -12,6 +12,7 @@ Features:
 import asyncio
 from functools import wraps
 from dataclasses import replace
+import logging
 import tempfile
 import subprocess
 import json
@@ -26,6 +27,7 @@ import urllib.request
 import uuid
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+logger = logging.getLogger(__name__)
 
 from backends.base import BaseBackend
 from core.exceptions import DownloadFailedError, EngineNotFoundError
@@ -187,6 +189,36 @@ def _query_cdl_db_size(filename: Optional[str] = None, url: Optional[str] = None
 
 
 
+def _clean_cyberdrop_error(lines: List[str]) -> str:
+    """Filter out exit boilerplate and extract meaningful cyberdrop error lines."""
+    ignore_substrings = (
+        "checking for updates",
+        "a new version is available",
+        "closing program",
+        "finished downloading",
+        "download directory:",
+        "completed in",
+        "enjoy :)",
+        "------------------------------",
+    )
+    meaningful = [
+        line for line in lines
+        if line.strip() and not any(sub in line.lower() for sub in ignore_substrings)
+    ]
+    priority_lines = [
+        line for line in meaningful
+        if line.startswith("ERROR")
+        or line.startswith("CRITICAL")
+        or "insufficient free space" in line.lower()
+        or "download failed" in line.lower()
+    ]
+    if priority_lines:
+        return "\n".join(priority_lines[-5:])
+    if meaningful:
+        return "\n".join(meaningful[-5:])
+    return "Process exited without reporting detailed error."
+
+
 class CyberdropDlBackend(BaseBackend):
     """
     Subprocess-based cyberdrop-dl adapter for MULTI_DOWNLOADER.
@@ -344,10 +376,10 @@ class CyberdropDlBackend(BaseBackend):
                                 shutil.move(str(child), str(directory / f"{stem}_{counter}{suffix}"))
                     try:
                         shutil.rmtree(str(item), ignore_errors=True)
-                    except Exception:
-                        pass
-        except Exception:
-            pass
+                    except OSError as exc:
+                        logger.warning("Could not remove loose-files folder %s: %s", item, exc)
+        except OSError as exc:
+            logger.warning("Could not flatten loose files in %s: %s", directory, exc)
 
     def _deduplicate_domain_folder(self, directory: Path) -> None:
         """
@@ -382,10 +414,10 @@ class CyberdropDlBackend(BaseBackend):
                             shutil.move(str(child), str(directory / f"{stem}_{counter}{suffix}"))
                 try:
                     shutil.rmtree(str(dup), ignore_errors=True)
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except OSError as exc:
+                    logger.warning("Could not remove duplicate domain folder %s: %s", dup, exc)
+        except OSError as exc:
+            logger.warning("Could not de-duplicate domain folder in %s: %s", directory, exc)
 
     @exclusive_destination
     async def download(
@@ -436,8 +468,13 @@ class CyberdropDlBackend(BaseBackend):
             "--ui", "disabled",
             "--no-stats",
             "--no-print-traffic",
+            "--no-update-check",
             "--download-folder", str(out_dir),
         ]
+
+        min_free_space = self.config.get("min_free_space", "50MB")
+        if min_free_space:
+            cmd.extend(["--min-free-space", str(min_free_space)])
         state = task.options.get('_native_state')
         if state:
             cmd.extend(['--database-file', str(Path(state) / 'history.db'),
@@ -721,13 +758,14 @@ class CyberdropDlBackend(BaseBackend):
                            key=lambda p: p.stat().st_mtime)
 
         # ── Automatic Failover Check ──
-        if not new_files and (proc.returncode != 0 or failover_detected or unsupported_detected):
+        if not new_files and not already_skipped:
             if self.config.get("enable_failover_to_gallerydl", True) and not task.options.get("_is_failover") and not task.options.get("_managed_failover"):
                 from backends.gallerydl_backend import GalleryDlBackend
                 from core.router import URLRouter
                 gdl = GalleryDlBackend()
                 if gdl.can_handle(task.url):
-                    print(f"\n{Style.tag('🔄', 'FAILOVER', Style.YELLOW)} cyberdrop-dl locker error encountered.")
+                    reason = "locker error" if (proc.returncode != 0 or failover_detected) else "no files extracted"
+                    print(f"\n{Style.tag('🔄', 'FAILOVER', Style.YELLOW)} cyberdrop-dl {reason} encountered.")
                     print(f"{Style.tag('⚙️', 'FAILOVER', Style.CYAN)} Attempting automatic fallback with {Style.engine_badge('gallery-dl')}...")
                     host_id = URLRouter.get_host_identifier(task.url, self.name)
                     failover_dir = str(out_dir.parent) if out_dir.name.lower() == host_id.lower() else str(out_dir)
@@ -741,8 +779,10 @@ class CyberdropDlBackend(BaseBackend):
                     )
                     return await gdl.download(failover_task, progress_callback=progress_callback)
 
-            err_details = "\n".join(stdout_lines[-5:]) if stdout_lines else "Process exited with code 1"
-            raise DownloadFailedError(f"cyberdrop-dl download failed:\n{err_details}")
+            err_details = _clean_cyberdrop_error(stdout_lines)
+            if proc.returncode != 0 or failover_detected or unsupported_detected:
+                raise DownloadFailedError(f"cyberdrop-dl download failed:\n{err_details}")
+            raise DownloadFailedError(f"cyberdrop-dl completed but no downloaded files were found.\n{err_details}")
 
         # Partial failure recovery: some files transferred but download errors occurred on others
         if new_files and (proc.returncode != 0 or failover_detected) and self.config.get("enable_failover_to_gallerydl", True) and not task.options.get("_is_failover") and not task.options.get("_managed_failover"):
@@ -768,20 +808,18 @@ class CyberdropDlBackend(BaseBackend):
             raise DownloadFailedError('Cyberdrop reported an incomplete download; completed files were preserved.')
 
         if not new_files:
-            if already_skipped:
-                return ArchiveEntry(
-                    id=str(uuid.uuid4()),
-                    url=task.url,
-                    file_path=str(out_dir.resolve()),
-                    file_name="cyberdrop-dl",
-                    file_hash=None,
-                    file_size=0,
-                    backend=self.name,
-                    source_site="cyberdrop",
-                    media_type=MediaType.IMAGE,
-                    metadata={"all_skipped": True},
-                )
-            raise DownloadFailedError("cyberdrop-dl completed but no downloaded files were found.")
+            return ArchiveEntry(
+                id=str(uuid.uuid4()),
+                url=task.url,
+                file_path=str(out_dir.resolve()),
+                file_name="cyberdrop-dl",
+                file_hash=None,
+                file_size=0,
+                backend=self.name,
+                source_site="cyberdrop",
+                media_type=MediaType.IMAGE,
+                metadata={"all_skipped": True},
+            )
 
         primary_file = new_files[0]
         total_size = sum(f.stat().st_size for f in new_files if f.exists())

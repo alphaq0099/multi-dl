@@ -46,6 +46,7 @@ class GuiDownloadSlot:
     backend: str
     url: str
     title: str = ""
+    extractor: str = ""
     percent: Optional[float] = None
     downloaded_bytes: int = 0
     total_bytes: Optional[int] = None
@@ -157,6 +158,8 @@ class GuiMultiBarTracker:
             slot.title = title
         elif container_title and not slot.title:
             slot.title = container_title
+        if extractor:
+            slot.extractor = extractor
 
         if file_index is not None:
             slot.file_index = file_index

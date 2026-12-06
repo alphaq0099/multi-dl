@@ -299,14 +299,23 @@ async def test_long_download_title_keeps_the_count_visible(tmp_path):
         await pilot.pause()
         sid = app.tracker.assign_slot("long", "yt-dlp", "https://youtu.be/x")
         app.tracker.update_slot(
-            sid, percent=10.0, phase="downloading", title=long_name,
+            sid, percent=10.0, phase="resolving", title="Gallery title",
             file_name=long_name, file_index=2, total_files=9,
+            extractor="nhentai", status_message="Fetching next file",
         )
         await app._refresh_downloads()
         await pilot.pause()
         card = app.query_one(".download-card")
         title = card.query_one(".dl-title", Static)
+        file_widget = card.query_one(".dl-file", Static)
         count = card.query_one(".dl-count", Static)
+        assert "Gallery title" in str(title.content)
+        assert "nhentai" in str(title.content)
+        assert str(file_widget.content) == long_name
+        status = card.query_one(".dl-status", Static)
+        assert "Fetching next file" in str(status.content)
         assert str(count.content) == "2/9"
         assert count.region.width > 0
-        assert title.region.right <= count.region.x
+        assert title.region.y < file_widget.region.y
+        assert file_widget.region.y == count.region.y
+        assert file_widget.region.right <= count.region.x

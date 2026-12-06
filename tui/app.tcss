@@ -216,17 +216,21 @@ DataTable > .datatable--hover { background: #1d1d26; }
     background: #1a1922;
     border-left: thick #a78bfa;
 }
-.dl-head { height: 1; width: 1fr; }
 .dl-title { width: 1fr; height: 1; text-wrap: nowrap; text-overflow: ellipsis; }
-.dl-count { width: auto; height: 1; padding-left: 1; content-align: right middle;
-            color: #8b8b99; }
 .dl-metrics { height: 1; width: 1fr; }
 .dl-bar { width: 1fr; min-width: 20; margin-right: 1; background: #262630; }
 .dl-pct { width: 8; margin-left: 1; content-align: right middle; text-style: bold; }
 .dl-speed { width: 12; margin-left: 1; content-align: right middle; color: #8b8b99; }
 .dl-eta { width: 11; margin-left: 1; content-align: right middle; color: #8b8b99; }
 .dl-size { width: 23; margin-left: 1; content-align: right middle; color: #8b8b99; }
-.dl-status { height: 1; color: #8b8b99; }
+.dl-foot { height: 1; width: 1fr; }
+.dl-left { width: 1fr; height: 1; }
+.dl-file { width: auto; max-width: 70%; height: 1; text-wrap: nowrap;
+           text-overflow: ellipsis; color: #d7d3e2; }
+.dl-count { width: auto; height: 1; padding-left: 2; color: #8b8b99; }
+.dl-status { width: auto; max-width: 45%; height: 1; padding-left: 2;
+             content-align: right middle; text-wrap: nowrap;
+             text-overflow: ellipsis; color: #8b8b99; }
 
 VerticalScroll {
     scrollbar-color: #3a3a48;

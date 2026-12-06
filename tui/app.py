@@ -269,9 +269,7 @@ class DownloadCard(Container):
 
     def compose(self) -> ComposeResult:
         sid = self.slot_id
-        with Horizontal(classes="dl-head"):
-            yield Static("", id=f"dl-title-{sid}", classes="dl-title")
-            yield Static("", id=f"dl-count-{sid}", classes="dl-count")
+        yield Static("", id=f"dl-title-{sid}", classes="dl-title")
         with Horizontal(classes="dl-metrics"):
             yield ProgressBar(total=100.0, show_eta=False, show_percentage=False,
                               id=f"dl-bar-{sid}", classes="dl-bar")
@@ -279,7 +277,11 @@ class DownloadCard(Container):
             yield Static("", id=f"dl-speed-{sid}", classes="dl-speed")
             yield Static("", id=f"dl-eta-{sid}", classes="dl-eta")
             yield Static("", id=f"dl-size-{sid}", classes="dl-size")
-        yield Static("", id=f"dl-status-{sid}", classes="dl-status")
+        with Horizontal(classes="dl-foot"):
+            with Horizontal(classes="dl-left"):
+                yield Static("", id=f"dl-file-{sid}", classes="dl-file")
+                yield Static("", id=f"dl-count-{sid}", classes="dl-count")
+            yield Static("", id=f"dl-status-{sid}", classes="dl-status")
 
     def update_from(self, slot: GuiDownloadSlot) -> None:
         sid = self.slot_id
@@ -290,13 +292,15 @@ class DownloadCard(Container):
             if existing.startswith("engine-"):
                 self.remove_class(existing)
         self.add_class(f"engine-{slug}")
-        host = (urlparse(slot.url).hostname or "").lower()
-        title = slot.file_name or (slot.title if slot.title != slot.url else None) or slot.url
-        count = f"{slot.file_index or 0}/{slot.total_files}" if slot.total_files else ""
+        site = self._site(slot)
+        title = slot.title if slot.title and slot.title != slot.url else (
+            slot.file_name or slot.url)
         self.query_one(f"#dl-title-{sid}", Static).update(
-            f"[{color} bold]{escape(slot.backend or 'auto')}[/]  [dim]{escape(host)}[/]  "
+            f"[{color} bold]{escape(slot.backend or 'auto')}[/]  [dim]{escape(site)}[/]  "
             f"{escape(title)}"
         )
+        self.query_one(f"#dl-file-{sid}", Static).update(escape(slot.file_name or ""))
+        count = f"{slot.file_index or 0}/{slot.total_files}" if slot.total_files else ""
         self.query_one(f"#dl-count-{sid}", Static).update(count)
         percent = slot.percent
         self.query_one(f"#dl-bar-{sid}", ProgressBar).progress = percent or 0.0
@@ -315,15 +319,26 @@ class DownloadCard(Container):
         size = f"{format_bytes(slot.downloaded_bytes)} / " + (
             format_bytes(total) if total else "??")
         self.query_one(f"#dl-size-{sid}", Static).update(size)
-        status = ""
         if slot.error_message:
             status = f"[red]{escape(slot.error_message)}[/]"
-        elif slot.phase and slot.phase != "downloading":
-            status = f"[dim]{escape(slot.phase)}[/]"
+        else:
+            bits: List[str] = []
+            if slot.phase and slot.phase != "downloading":
+                bits.append(escape(slot.phase))
             if slot.status_message:
-                status += f"  [dim]{escape(slot.status_message)}[/]"
+                bits.append(escape(slot.status_message))
+            status = "  ".join(bits)
         self.query_one(f"#dl-status-{sid}", Static).update(status)
 
+    @staticmethod
+    def _site(slot: GuiDownloadSlot) -> str:
+        raw = (slot.extractor or "").strip()
+        if raw:
+            return raw
+        try:
+            return URLRouter.get_host_identifier(slot.url, slot.backend)
+        except Exception:
+            return (slot.backend or "").replace("-dl", "")
 
 
 class MultiDlTui(App[None]):
@@ -588,18 +603,19 @@ class MultiDlTui(App[None]):
     def _seed_demo(self) -> None:
         demos = (
             ("yt-dlp", "https://youtu.be/eMys566gEbg", "Lo-fi beats mix — 1 hour",
-             51.0, "downloading", "Downloading"),
-            ("gallery-dl", "https://i.redd.it/cbzbq2droj4i1.jpeg", "cbzbq2droj4i1.jpg",
-             82.0, "downloading", "Downloading"),
+             "lo-fi_beats_mix_01.mp4", 51.0, "downloading", "Downloading"),
+            ("gallery-dl", "https://nhentai.net/g/633508/",
+             "703304 [Calm White (Mashiro Shirako)] Yappari Kimi o Haramase...",
+             "nhentai_703304_003.jpg", 82.0, "downloading", "Downloading"),
             ("anypic-dl", "https://knowyourmeme.com/photos/123", "trollface.png",
-             0.0, "resolving", "PO-TOKEN: generating token via sidecar"),
+             None, 0.0, "resolving", "PO-TOKEN: generating token via sidecar"),
         )
         total = 112_000_000
-        for index, (engine, url, name, percent, phase, message) in enumerate(demos):
+        for index, (engine, url, title, file_name, percent, phase, message) in enumerate(demos):
             sid = self.tracker.assign_slot(f"demo-{index}", engine, url)
             self.tracker.update_slot(
                 sid, percent=percent, downloaded=int(total * percent / 100),
-                total=total, speed=1_200_000, title=name, file_name=name,
+                total=total, speed=1_200_000, title=title, file_name=file_name,
                 phase=phase, status_message=message,
                 file_index=index + 1, total_files=len(demos),
             )

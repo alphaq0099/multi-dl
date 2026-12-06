@@ -48,14 +48,16 @@ async def seed_and_shoot() -> None:
     app._runner_state = "Running"
     async with app.run_test(size=(140, 38)) as pilot:
         await pilot.pause()
-        for index, (name, engine, percent) in enumerate((
-            ("cbzbq2droj4i1.jpg", "gallery-dl", 82.0),
-            ("Lo-fi beats mix — 1 hour", "yt-dlp", 51.0),
+        for index, (title, file_name, engine, percent, url) in enumerate((
+            ("Reddit r/pics — cbzbq2droj4i1", "cbzbq2droj4i1.jpg", "gallery-dl", 82.0,
+             "https://www.reddit.com/r/pics/comments/abc/"),
+            ("Lo-fi beats mix — 1 hour", "lo-fi_beats_mix_01.mp4", "yt-dlp", 51.0,
+             "https://youtu.be/eMys566gEbg"),
         )):
-            sid = app.tracker.assign_slot(f"demo-{index}", engine, f"https://example.com/{name}")
+            sid = app.tracker.assign_slot(f"demo-{index}", engine, url)
             app.tracker.update_slot(
                 sid, percent=percent, downloaded=int(percent * 1_120_000),
-                total=112_000_000, speed=1_200_000, title=name, file_name=name,
+                total=112_000_000, speed=1_200_000, title=title, file_name=file_name,
                 phase="downloading", status_message="Downloading",
                 file_index=index + 1, total_files=2,
             )

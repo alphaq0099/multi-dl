@@ -158,9 +158,11 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   metrics, status — no extra top padding); the engine label and left bar are
   colour-coded per engine using the CLI palette (yt-dlp red, gallery-dl yellow,
   telegram blue, terabox cyan, cyberdrop magenta, anypic green); the progress bar
-  uses the same engine colour via per-engine CSS classes. The file counter is its
-  own right-aligned cell, so long titles truncate with an ellipsis instead of
-  pushing the counter off the row. **Failed** retries;
+  uses the same engine colour via per-engine CSS classes. Row 1 is engine + short
+  site (backend extractor or `URLRouter.get_host_identifier`) + the gallery title
+  (falling back to the file name), ellipsized so it never crowds the row. Row 3 is
+  the current file name + file counter on the left and the one-line phase/status on
+  the right (ellipsized). **Failed** retries;
   **Archive** searches
   SQLite; **Settings** saves
   non-secret keys; **Logs** is a `Ctrl+L` modal fed by a bounded handler.

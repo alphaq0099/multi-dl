@@ -33,7 +33,9 @@ java -cp tla2tools.jar tlc2.TLC -config QueueClaim_Buggy_NoCAS.cfg QueueClaim.tl
 
 CI (`formal` job) downloads `tla2tools` v1.8.0 pinned by SHA-256 and requires:
 the Fixed model to produce no errors, and each Buggy model to violate its cited
-invariant.
+invariant. Upstream replaced the v1.8.0 release asset on 2026-12-06, so the pinned
+digest was refreshed then; if the asset changes again, CI fails loudly at the
+checksum step rather than running an unverified jar.
 
 ## Why no Lean artifact
 

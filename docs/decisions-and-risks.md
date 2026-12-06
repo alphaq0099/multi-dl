@@ -152,9 +152,11 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   purple accent, floating labels, borderless tables, left-accent download cards, a
   zero-gap rounded chrome, and a bold gradient "Multi-Downloader" wordmark
   (terminal fonts cannot be scaled; weight/gradient is the limit). Quit sits in the tab
-  bar; logs are Ctrl+L. Buttons neutralise Textual's default focus styling
-  (`reverse` + 5% `background-tint`): focus paints the whole button box with the
-  accent and switches to dark text, so no tint spills outside the border. `support/tui_screenshot.py` regenerates previews from seeded state.
+  bar; logs are Ctrl+L. Buttons are borderless flat blocks so the widget box *is*
+  the visible boundary in every state (Textual's `solid` border draws its line a
+  half-cell inside the fill, which made idle look smaller and hover look spilled).
+  `reverse` and the 5% focus `background-tint` are neutralised: hover raises the
+  surface, focus fills the block with the accent and switches to dark text. `support/tui_screenshot.py` regenerates previews from seeded state.
 - **Desktop GUI is now maintenance-only** (feature work stops; it still works).
 - Known limitations (recorded): backend stdout prints can briefly overlay the alternate
   screen during failover; concurrency changes apply on the next batch; no pause (stop

@@ -91,60 +91,52 @@ Button {
     height: 3;
     min-width: 0;
     padding: 0 2;
-    border: solid #6b4fae;
-    background: transparent;
+    border: none;
+    background: #1b1a24;
     color: #c9b8ff;
     text-style: bold;
     background-tint: transparent;
 }
 Button:hover {
     background: #241f33;
-    border: solid #8b6fd8;
     color: #e6ddff;
     text-style: bold;
     background-tint: transparent;
 }
 Button:focus {
     background: #c9b8ff;
-    border: solid #c9b8ff;
     color: #17131f;
     text-style: bold;
     background-tint: transparent;
 }
 Button.-active {
     background: #8b5cf6;
-    border: solid #c4b5fd;
     color: #ffffff;
     text-style: bold;
     background-tint: transparent;
 }
 Button.-primary {
-    background: transparent;
-    color: #f0eaff;
-    border: solid #a78bfa;
+    background: #2a2340;
+    color: #efe9ff;
     text-style: bold;
     background-tint: transparent;
 }
 Button.-primary:hover {
-    background: #241f33;
-    border: solid #c4b5fd;
+    background: #332a4d;
     color: #ffffff;
 }
 Button.-primary:focus {
     background: #a78bfa;
-    border: solid #c9b8ff;
     color: #17131f;
     text-style: bold;
     background-tint: transparent;
 }
 Button.-primary.-active {
     background: #8b5cf6;
-    border: solid #c4b5fd;
     color: #ffffff;
 }
 Button:disabled {
-    background: transparent;
-    border: solid #3a3a48;
+    background: #17161e;
     color: #6f6f7d;
     text-style: none;
 }

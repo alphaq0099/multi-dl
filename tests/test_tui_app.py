@@ -188,6 +188,22 @@ async def test_queue_columns_host_and_no_removed_controls(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_queue_columns_fit_narrow_terminal_without_hscroll(tmp_path):
+    app, queue = make_app(tmp_path)
+    queue.add("https://www.knowyourmeme.com/photos/123")
+    async with app.run_test(size=(96, 30)) as pilot:
+        await pilot.pause()
+        app.action_activate("tab-queue")
+        await pilot.pause()
+        await app._refresh_queue()
+        table = app.query_one("#queue-table", QueueTable)
+        assert [str(column.label) for column in table.columns.values()] == [
+            "#", "Engine", "Link", "Host", "Destination", "Priority",
+        ]
+        assert table.virtual_size.width <= table.scrollable_content_region.width
+
+
+@pytest.mark.asyncio
 async def test_queue_priority_moves_to_top_and_bottom(tmp_path):
     app, queue = make_app(tmp_path)
     queue.add("https://example.com/a.jpg")

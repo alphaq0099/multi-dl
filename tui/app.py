@@ -361,6 +361,7 @@ class MultiDlTui(App[None]):
         self._task_options: Dict[str, Any] = {}
         self._cards: Dict[int, DownloadCard] = {}
         self._queue_signature: List[tuple] = []
+        self._queue_widths: Optional[Dict[str, int]] = None
         self._failed_signature: List[tuple] = []
         self._watch: Optional[ClipboardWatcherController] = None
         self._watch_on = False
@@ -457,9 +458,9 @@ class MultiDlTui(App[None]):
             table = QueueTable(id="queue-table", cursor_type="row", zebra_stripes=False)
             table.add_column("#", width=3, key="idx")
             table.add_column("Engine", width=10, key="engine")
-            table.add_column("Link", width=37, key="link")
+            table.add_column("Link", width=35, key="link")
             table.add_column("Host", width=16, key="host")
-            table.add_column("Destination", width=24, key="dest")
+            table.add_column("Destination", width=25, key="dest")
             table.add_column("Priority", width=8, key="priority")
             yield table
             with Horizontal(classes="actions"):
@@ -609,13 +610,41 @@ class MultiDlTui(App[None]):
         text.append(f"  ·  {self._runner_state}", style=MUTED)
         self.query_one("#status-left", Static).update(text)
 
+    def _queue_column_widths(self, table: DataTable) -> Dict[str, int]:
+        # Reserve one cell for a vertical scrollbar so fitting never causes a
+        # horizontal one. 33 = padding (2 x 6 columns) + #/Engine/Priority.
+        usable = max(40, table.size.width - 1)
+        free = usable - 33
+        host = min(16, max(8, free // 4))
+        dest = min(28, max(10, free // 3))
+        link = max(10, free - host - dest)
+        return {"link": link, "host": host, "dest": dest}
+
+    def _fit_queue_columns(self, table: DataTable) -> bool:
+        if table.size.width < 40:
+            return False
+        widths = self._queue_column_widths(table)
+        if widths == self._queue_widths:
+            return False
+        self._queue_widths = widths
+        table.clear(columns=True)
+        table.add_column("#", width=3, key="idx")
+        table.add_column("Engine", width=10, key="engine")
+        table.add_column("Link", width=widths["link"], key="link")
+        table.add_column("Host", width=widths["host"], key="host")
+        table.add_column("Destination", width=widths["dest"], key="dest")
+        table.add_column("Priority", width=8, key="priority")
+        return True
+
     async def _refresh_queue(self) -> None:
+        table = self.query_one("#queue-table", DataTable)
+        if self._fit_queue_columns(table):
+            self._queue_signature = None
         items = await run_blocking(self.queue.list_all)
         pending = [i for i in items if i.status in (TaskStatus.QUEUED, TaskStatus.PENDING)]
         signature = [(i.id, i.status.value, i.url, i.priority) for i in pending]
         if signature != self._queue_signature:
             self._queue_signature = signature
-            table = self.query_one("#queue-table", DataTable)
             table.clear()
             for index, item in enumerate(pending, start=1):
                 table.add_row(

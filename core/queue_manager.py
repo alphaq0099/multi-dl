@@ -321,21 +321,23 @@ class QueueManager:
     def save(self) -> None:
         """Save queue items to disk."""
         self.queue_file.parent.mkdir(parents=True, exist_ok=True)
-        serialized = [
-            {
-                "id": item.id,
-                "url": item.url,
-                "backend": item.backend,
-                "priority": item.priority,
-                "options": item.options,
-                "status": item.status.value,
-                "added_at": item.added_at.isoformat(),
-                "error_message": item.error_message,
-                "owner_pid": self._owners.get(item.id),
-            }
-            for item in self._items.values()
-        ]
         with file_lock(self.queue_file):
+            # Snapshot inside the lock so overlapping saves cannot clobber a
+            # newer state with an older serialized view.
+            serialized = [
+                {
+                    "id": item.id,
+                    "url": item.url,
+                    "backend": item.backend,
+                    "priority": item.priority,
+                    "options": item.options,
+                    "status": item.status.value,
+                    "added_at": item.added_at.isoformat(),
+                    "error_message": item.error_message,
+                    "owner_pid": self._owners.get(item.id),
+                }
+                for item in self._items.values()
+            ]
             atomic_json_write(self.queue_file, serialized)
 
     def load(self) -> None:

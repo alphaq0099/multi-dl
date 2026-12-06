@@ -62,6 +62,31 @@ def atomic_json_write(path: Path, data):
     atomic_text_write(path, json.dumps(data, indent=4))
 
 
+_REPLACE_RETRY_TIMEOUT = 3.0
+
+
+def _replace_with_retry(source: str, target: Path) -> None:
+    """`os.replace` with a brief retry for Windows sharing/permission races.
+
+    A reader or scanner holding the destination open makes `MoveFileEx` fail
+    with `WinError 5`/`32`; that lock is normally released within milliseconds.
+    """
+    deadline = time.monotonic() + _REPLACE_RETRY_TIMEOUT
+    while True:
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+        except OSError as exc:
+            if getattr(exc, 'winerror', None) not in (5, 32):
+                raise
+            if time.monotonic() >= deadline:
+                raise
+        time.sleep(0.02)
+
+
 def atomic_text_write(path: Path, value: str):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -71,7 +96,7 @@ def atomic_text_write(path: Path, value: str):
             handle.write(value)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(name, path)
+        _replace_with_retry(name, path)
     finally:
         if os.path.exists(name):
             os.unlink(name)

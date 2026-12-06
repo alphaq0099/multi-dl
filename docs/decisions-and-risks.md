@@ -190,6 +190,11 @@ Verification: full suite **333 passed, 2 skipped**; ratchet OK.
   status writes, ruff violations) + Hypothesis property tests.
 - Python 3.10 compatibility restored for the four PEP 701 f-strings; the CI pin is
   verified with `ruff --target-version py310 --select E9`.
+- Windows persistence hardening: `atomic_text_write` now retries `os.replace` for
+  transient `WinError 5/32` (a reader or scanner holding the target open), and
+  `QueueManager.save` snapshots the queue *inside* the file lock so overlapping
+  saves cannot write a stale view. Regression: `tests/test_storage.py`; the
+  concurrent-slot test passed 8/8 repeated runs.
 
 Verification: full suite **296 passed, 2 skipped in 50.19s**; ratchet baseline
 tightened to Any 125 / silent excepts 57 / direct status writes 0 / ruff 94 (from 108).

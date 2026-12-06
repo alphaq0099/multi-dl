@@ -67,18 +67,9 @@ TUI_THEME = Theme(
 MUTED = "#8b8b99"
 DIM = "#6f6f7d"
 
-# 5-row FIGlet "3x5" rendering of MULTI_DOWNLOADER, pixels as block glyphs.
-_LOGO_LINES = [
-    "█ █ █ █ █   ███ ███     ██   █  █ █ ███ █    █   █  ██  ███ ██",
-    "███ █ █ █    █   █      █ █ █ █ █ █ █ █ █   █ █ █ █ █ █ █   █ █",
-    "███ █ █ █    █   █      █ █ █ █ ███ █ █ █   █ █ ███ █ █ ██  ██",
-    "█ █ █ █ █    █   █      █ █ █ █ ███ █ █ █   █ █ █ █ █ █ █   █ █",
-    "█ █ ███ ███  █  ███ ███ ██   █  █ █ █ █ ███  █  █ █ ██  ███ █ █",
-]
-
 
 class QueueLogHandler(logging.Handler):
-    """Collects log records for the Logs tab (thread-safe enough for CPython)."""
+    """Collects log records for the Logs modal (CPython deque append is atomic)."""
 
     def __init__(self, maxlen: int = 500) -> None:
         super().__init__()
@@ -282,11 +273,11 @@ class MultiDlTui(App[None]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="frame"):
-            with Horizontal(id="header-row"):
-                yield Static(self._wordmark(), id="wordmark")
-                with Vertical(id="header-meta"):
+            with Vertical(id="header-box"):
+                with Horizontal(id="title-row"):
+                    yield Static(self._wordmark(), id="wordmark")
                     yield Static(self._version_line(), id="version")
-                    yield Static(self._diagnostics(), id="diagnostics")
+                yield Static(self._diagnostics(), id="diagnostics")
             with Horizontal(id="tabbar"):
                 yield Tabs(
                     Tab("Add Links", id="nav-add"),
@@ -318,12 +309,14 @@ class MultiDlTui(App[None]):
                 yield Button("Watch: off", id="btn-watch")
 
     def _wordmark(self) -> Text:
-        colors = ["#efe9ff", "#d6c8ff", "#b9a2ff", "#9877f5", "#6d28d9"]
         mark = Text()
-        for index, line in enumerate(_LOGO_LINES):
-            if index:
-                mark.append("\n")
-            mark.append(line, style=f"bold {colors[index]}")
+        word = "Multi-Downloader"
+        start_rgb, end_rgb = (236, 228, 255), (124, 58, 237)
+        total = max(1, len(word) - 1)
+        for index, char in enumerate(word):
+            mix = index / total
+            rgb = tuple(round(start_rgb[i] + (end_rgb[i] - start_rgb[i]) * mix) for i in range(3))
+            mark.append(char, style=f"bold #{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x}")
         return mark
 
     def _version_line(self) -> Text:
@@ -347,7 +340,6 @@ class MultiDlTui(App[None]):
 
     def _compose_add(self) -> ComposeResult:
         with Vertical(classes="pane"):
-            yield Static("Add links", classes="page-title")
             yield Static("Paste links (one per line) — they are queued and start automatically.",
                          classes="hint")
             area = TextArea(soft_wrap=True, id="link-input")
@@ -362,7 +354,6 @@ class MultiDlTui(App[None]):
 
     def _compose_queue(self) -> ComposeResult:
         with Vertical(classes="pane"):
-            yield Static("Queue", classes="page-title")
             table = DataTable(id="queue-table", cursor_type="row", zebra_stripes=False)
             table.add_columns("#", "Engine", "Link", "Status", "Destination")
             yield table
@@ -375,13 +366,11 @@ class MultiDlTui(App[None]):
 
     def _compose_downloads(self) -> ComposeResult:
         with Vertical(classes="pane"):
-            yield Static("Downloads", classes="page-title")
             yield VerticalScroll(id="active-list")
             yield Static("No active downloads.", id="downloads-empty", classes="hint")
 
     def _compose_failed(self) -> ComposeResult:
         with Vertical(classes="pane"):
-            yield Static("Failed", classes="page-title")
             table = DataTable(id="failed-table", cursor_type="row", zebra_stripes=False)
             table.add_columns("#", "Engine", "Link", "Error")
             yield table
@@ -392,7 +381,6 @@ class MultiDlTui(App[None]):
 
     def _compose_archive(self) -> ComposeResult:
         with Vertical(classes="pane"):
-            yield Static("Archive", classes="page-title")
             yield Input(placeholder="Search file names or URLs…", id="archive-search")
             table = DataTable(id="archive-table", cursor_type="row", zebra_stripes=False)
             table.add_columns("File", "Engine", "Site", "Size", "Downloaded")
@@ -402,7 +390,6 @@ class MultiDlTui(App[None]):
 
     def _compose_settings(self) -> ComposeResult:
         with VerticalScroll(classes="pane"):
-            yield Static("Settings", classes="page-title")
             with Vertical(classes="settings-group"):
                 yield Static("General", classes="group-title")
                 with Horizontal(classes="settings-row"):

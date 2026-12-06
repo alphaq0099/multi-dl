@@ -15,24 +15,16 @@ Screen {
     background: #15141b;
 }
 
-#header-row {
+#header-box {
     height: auto;
     padding: 0 2;
     border: round #3a2f52;
     background: transparent;
 }
-#wordmark {
-    width: auto;
-    height: 5;
-}
-#header-meta {
-    width: 1fr;
-    height: auto;
-    padding: 0 0 0 2;
-    content-align: left middle;
-}
-#version { height: 1; }
-#diagnostics { height: auto; color: #8b8799; }
+#title-row { height: 1; }
+#wordmark { width: auto; height: 1; }
+#version { width: 1fr; padding: 0 0 0 2; content-align: left middle; }
+#diagnostics { height: 1; color: #8b8799; }
 
 #tabbar {
     height: 3;
@@ -71,12 +63,6 @@ Tab.-active {
 .tab-pane { height: 1fr; }
 
 .pane { padding: 1 2; }
-.page-title {
-    height: 1;
-    text-style: bold;
-    color: #efeaf7;
-    margin-bottom: 1;
-}
 .hint { height: auto; color: #8b8799; }
 .detail {
     height: auto;
@@ -121,7 +107,8 @@ Button.-primary {
 Button.-primary:hover { background: #241f33; }
 
 #bottom {
-    height: 3;
+    height: 1;
+    padding: 0 1;
 }
 #status-left {
     width: 1fr;
@@ -134,10 +121,10 @@ Button.-primary:hover { background: #241f33; }
     color: #8b8799;
 }
 #btn-watch {
-    height: 3;
-    min-width: 14;
+    height: 1;
+    min-width: 12;
     padding: 0 1;
-    border: round #6b4fae;
+    border: none;
     background: transparent;
     color: #c9b8ff;
 }

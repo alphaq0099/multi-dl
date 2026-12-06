@@ -60,6 +60,7 @@ async def seed_and_shoot() -> None:
                 file_index=index + 1, total_files=2,
             )
         await app._refresh_downloads()
+        await app._refresh_status()
 
         app.query_one("#link-input").text = (
             "https://www.reddit.com/media?url=https%3A%2F%2Fi.redd.it%2Fcbzbq2droj4i1.jpeg\n"

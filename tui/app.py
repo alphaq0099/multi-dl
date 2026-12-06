@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import shutil
+import tempfile
 from collections import deque
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -356,13 +357,25 @@ class MultiDlTui(App[None]):
         dispatcher: Optional[QueueDispatcher] = None,
         *,
         run_dispatcher: bool = True,
+        demo: bool = False,
     ) -> None:
         super().__init__()
         self.register_theme(TUI_THEME)
         self.theme = TUI_THEME.name
-        self.config = config or ConfigManager()
-        self.queue = queue_manager or QueueManager()
-        self.archive = archive or ArchiveManager(self.config.archive_db_path)
+        self._demo = demo
+        if demo:
+            # Fake cards only: keep all state in a throw-away directory and never
+            # start the dispatcher.
+            demo_dir = Path(tempfile.mkdtemp(prefix="multi-dl-demo-"))
+            self.config = config or ConfigManager(demo_dir / "config.json")
+            self.queue = queue_manager or QueueManager(demo_dir / "queue.json")
+            archive = archive or ArchiveManager(demo_dir / "archive.db")
+            run_dispatcher = False
+        else:
+            self.config = config or ConfigManager()
+            self.queue = queue_manager or QueueManager()
+            archive = archive or ArchiveManager(self.config.archive_db_path)
+        self.archive = archive
         self.router = router or URLRouter.create_default(config=self.config)
         self.dispatcher = dispatcher or QueueDispatcher(
             config=self.config, queue_manager=self.queue,
@@ -376,6 +389,7 @@ class MultiDlTui(App[None]):
         self._tick_busy = False
         self._task_options: Dict[str, Any] = {}
         self._cards: Dict[int, DownloadCard] = {}
+        self._demo_slots: List[Dict[str, Any]] = []
         self._queue_signature: List[tuple] = []
         self._queue_widths: Optional[Dict[str, int]] = None
         self._failed_signature: List[tuple] = []
@@ -568,6 +582,42 @@ class MultiDlTui(App[None]):
         await self._refresh_failed()
         await self._refresh_status()
         self._update_watch_button()
+        if self._demo:
+            self._seed_demo()
+            self.set_interval(0.5, self._demo_tick)
+            await self._refresh_downloads()
+
+    def _seed_demo(self) -> None:
+        demos = (
+            ("yt-dlp", "https://youtu.be/eMys566gEbg", "Lo-fi beats mix — 1 hour",
+             51.0, "downloading", "Downloading"),
+            ("gallery-dl", "https://i.redd.it/cbzbq2droj4i1.jpeg", "cbzbq2droj4i1.jpg",
+             82.0, "downloading", "Downloading"),
+            ("anypic-dl", "https://knowyourmeme.com/photos/123", "trollface.png",
+             0.0, "resolving", "PO-TOKEN: generating token via sidecar"),
+        )
+        total = 112_000_000
+        for index, (engine, url, name, percent, phase, message) in enumerate(demos):
+            sid = self.tracker.assign_slot(f"demo-{index}", engine, url)
+            self.tracker.update_slot(
+                sid, percent=percent, downloaded=int(total * percent / 100),
+                total=total, speed=1_200_000, title=name, file_name=name,
+                phase=phase, status_message=message,
+                file_index=index + 1, total_files=len(demos),
+            )
+            self._demo_slots.append({"sid": sid, "percent": percent, "phase": phase})
+
+    def _demo_tick(self) -> None:
+        total = 112_000_000
+        for slot in self._demo_slots:
+            if slot["phase"] != "downloading":
+                continue
+            slot["percent"] = 5.0 if slot["percent"] >= 99 else slot["percent"] + 1.5
+            percent = slot["percent"]
+            self.tracker.update_slot(
+                slot["sid"], percent=percent, downloaded=int(total * percent / 100),
+                total=total, speed=1_200_000, phase="downloading",
+            )
 
     async def on_unmount(self) -> None:
         logging.getLogger().removeHandler(self._log_handler)
@@ -1016,8 +1066,9 @@ class MultiDlTui(App[None]):
         self.notify("Settings saved")
 
 
-def run_tui() -> None:
-    MultiDlTui().run()
+def run_tui(demo: bool = False) -> None:
+    """Launch the TUI; ``demo`` shows fake cards and never touches downloads."""
+    MultiDlTui(demo=demo).run()
 
 
 if __name__ == "__main__":

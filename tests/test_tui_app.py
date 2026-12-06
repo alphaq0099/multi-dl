@@ -269,3 +269,15 @@ async def test_download_card_uses_engine_color(tmp_path):
         assert card.styles.border_left[1] == Color.parse(_engine_color("yt-dlp"))
         title = card.query_one(".dl-title", Static)
         assert _engine_color("yt-dlp") in str(title.content)
+
+
+@pytest.mark.asyncio
+async def test_demo_mode_seeds_cards_without_downloads():
+    app = MultiDlTui(demo=True)
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        assert len(app.query(".download-card")) == 3
+        statuses = [str(widget.content) for widget in app.query(".dl-status")]
+        assert any("PO-TOKEN" in status for status in statuses)
+        assert app.run_dispatcher is False
+        assert app._runner is None

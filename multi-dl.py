@@ -1260,15 +1260,19 @@ def launch_desktop_gui(spawn_process: bool = False) -> None:
             subprocess.run([python_bin, str(gui_script)])
 
 
-def launch_tui() -> None:
-    """Launches the Textual terminal UI (optional dependency: textual)."""
+def launch_tui(demo: bool = False) -> None:
+    """Launches the Textual terminal UI (optional dependency: textual).
+
+    ``demo`` seeds fake download cards so the layout can be checked without
+    downloading anything.
+    """
     try:
         from tui.app import run_tui
     except ImportError as exc:
         print(f"{Style.tag('❌', 'TUI', Style.RED)} Textual is required for the TUI: "
               f"pip install textual ({exc})")
         return
-    run_tui()
+    run_tui(demo=demo)
 
 
 def main():
@@ -1348,7 +1352,7 @@ def main():
 
     # Fast-path for the terminal UI: multi-dl tui / terminal / --tui
     if raw_args and raw_args[0] in ("tui", "terminal", "--tui"):
-        launch_tui()
+        launch_tui(demo=any(arg in ("--demo", "--preview") for arg in raw_args[1:]))
         return
 
     # Subcommands list
@@ -1489,8 +1493,12 @@ def main():
     # 'gui' command
     subparsers.add_parser("gui", help="Launch MULTI_DOWNLOADER Modern Desktop GUI application")
     subparsers.add_parser("ui", help="Alias for 'gui'")
-    subparsers.add_parser("tui", help="Launch the MULTI_DOWNLOADER terminal UI")
-    subparsers.add_parser("terminal", help="Alias for 'tui'")
+    tui_parser = subparsers.add_parser("tui", help="Launch the MULTI_DOWNLOADER terminal UI")
+    tui_parser.add_argument("--demo", action="store_true",
+                            help="Show fake download cards only (no network)")
+    terminal_parser = subparsers.add_parser("terminal", help="Alias for 'tui'")
+    terminal_parser.add_argument("--demo", action="store_true",
+                                 help="Show fake download cards only (no network)")
 
     # 'auth' / 'login' command
     auth_parser = subparsers.add_parser("auth", help="Configure engine authentication (telegram, terabox, gallery-dl, all)")
@@ -1684,7 +1692,7 @@ def main():
         launch_desktop_gui(spawn_process=False)
         return
     elif args.command in ("tui", "terminal"):
-        launch_tui()
+        launch_tui(demo=getattr(args, "demo", False))
         return
     elif args.command == "config":
         config = ConfigManager()

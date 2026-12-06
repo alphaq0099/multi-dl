@@ -65,3 +65,8 @@ configs/anypic-dl.json
 
 # TLC model-checker state dumps
 formal/states/
+
+# Design scratch & generated preview artifacts
+/screenshots/
+/1.png
+/docs/preview/

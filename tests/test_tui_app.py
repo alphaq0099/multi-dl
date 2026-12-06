@@ -275,6 +275,9 @@ async def test_download_card_uses_engine_color(tmp_path):
         from textual.widgets._progress_bar import Bar
         bar = card.query_one(Bar)
         assert "#f87171" in str(bar.get_component_rich_style("bar--bar").color)
+        pct = card.query_one(".dl-pct", Static)
+        assert "#f87171" in str(pct.content)
+        assert card.styles.background_tint.a > 0
 
 
 @pytest.mark.asyncio
@@ -314,7 +317,8 @@ async def test_long_download_title_keeps_the_count_visible(tmp_path):
         assert str(file_widget.content) == long_name
         status = card.query_one(".dl-status", Static)
         assert "Fetching next file" in str(status.content)
-        assert str(count.content) == "2/9"
+        assert "2/9" in str(count.content)
+        assert "#f87171" in str(count.content)
         assert count.region.width > 0
         assert title.region.y < file_widget.region.y
         assert file_widget.region.y == count.region.y

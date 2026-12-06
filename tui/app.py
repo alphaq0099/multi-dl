@@ -21,6 +21,7 @@ from rich.markup import escape
 from rich.text import Text
 from textual import events
 from textual.app import App, ComposeResult
+from textual.color import Color
 from textual.containers import Container, Horizontal, Vertical, VerticalScroll
 from textual.coordinate import Coordinate
 from textual.message import Message
@@ -287,6 +288,7 @@ class DownloadCard(Container):
         sid = self.slot_id
         color = _engine_color(slot.backend)
         self.styles.border_left = ("thick", color)
+        self.styles.background_tint = Color.parse(color).with_alpha(0.07)
         slug = re.sub(r"[^a-z0-9]+", "-", (slot.backend or "auto").lower()).strip("-") or "auto"
         for existing in list(self.classes):
             if existing.startswith("engine-"):
@@ -301,11 +303,13 @@ class DownloadCard(Container):
         )
         self.query_one(f"#dl-file-{sid}", Static).update(escape(slot.file_name or ""))
         count = f"{slot.file_index or 0}/{slot.total_files}" if slot.total_files else ""
-        self.query_one(f"#dl-count-{sid}", Static).update(count)
+        self.query_one(f"#dl-count-{sid}", Static).update(
+            f"[dim {color}]{count}[/]" if count else "")
         percent = slot.percent
         self.query_one(f"#dl-bar-{sid}", ProgressBar).progress = percent or 0.0
         self.query_one(f"#dl-pct-{sid}", Static).update(
-            f"{percent:5.1f}%" if percent is not None else "  --%")
+            f"[bold {color}]{percent:5.1f}%[/]" if percent is not None
+            else f"[dim {color}]  --%[/]")
         self.query_one(f"#dl-speed-{sid}", Static).update(
             f"{format_bytes(int(slot.speed_bytes_sec))}/s" if slot.speed_bytes_sec else "--/s")
         eta = slot.eta_seconds
@@ -323,10 +327,13 @@ class DownloadCard(Container):
             status = f"[red]{escape(slot.error_message)}[/]"
         else:
             bits: List[str] = []
-            if slot.phase and slot.phase != "downloading":
-                bits.append(escape(slot.phase))
+            phase = slot.phase or ""
+            if phase and phase != "downloading":
+                phase_color = "#fbbf24" if phase in (
+                    "resolving", "waiting", "queued", "preparing") else MUTED
+                bits.append(f"[{phase_color}]{escape(phase)}[/]")
             if slot.status_message:
-                bits.append(escape(slot.status_message))
+                bits.append(f"[{MUTED}]{escape(slot.status_message)}[/]")
             status = "  ".join(bits)
         self.query_one(f"#dl-status-{sid}", Static).update(status)
 
@@ -475,8 +482,11 @@ class MultiDlTui(App[None]):
         engines = len(getattr(self.router, "backends", {}))
         po = "auto" if self.config.get("yt_dlp", "auto_start_po_provider", True) else "off"
         download_dir = self.config.get("general", "download_dir", "downloads")
-        return Text(
-            f"FFmpeg: {ffmpeg}  ·  Engines: {engines}  ·  PO: {po}  ·  dir: {download_dir}",
+        ffmpeg_bit = "[green]ok[/]" if ffmpeg == "ok" else "[red]missing[/]"
+        po_bit = "[green]auto[/]" if po == "auto" else "[yellow]off[/]"
+        return Text.from_markup(
+            f"FFmpeg: {ffmpeg_bit}  ·  Engines: [bold {TUI_THEME.accent}]{engines}[/]"
+            f"  ·  PO: {po_bit}  ·  dir: {escape(download_dir)}",
             style=MUTED,
         )
 

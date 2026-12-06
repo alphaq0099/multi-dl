@@ -162,7 +162,9 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   site (backend extractor or `URLRouter.get_host_identifier`) + the gallery title
   (falling back to the file name), ellipsized so it never crowds the row. Row 3 is
   the current file name + file counter on the left and the one-line phase/status on
-  the right (ellipsized). **Failed** retries;
+  the right (ellipsized). Cards get a 7% engine-coloured background tint; the
+  percentage and file counter use the engine colour, resolving/waiting phases are
+  amber, errors red, and the header colours FFmpeg/PO state. **Failed** retries;
   **Archive** searches
   SQLite; **Settings** saves
   non-secret keys; **Logs** is a `Ctrl+L` modal fed by a bounded handler.

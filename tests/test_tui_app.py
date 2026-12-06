@@ -4,13 +4,15 @@ import asyncio
 
 import pytest
 from textual.widgets import ContentSwitcher, DataTable, Static, Tabs
+from textual.coordinate import Coordinate
+from textual.css.query import NoMatches
 
 from core.archive import ArchiveManager
 from core.config import ConfigManager
 from core.dispatcher import QueueDispatcher
 from core.models import ArchiveEntry, MediaType, TaskStatus
 from core.queue_manager import QueueManager
-from tui.app import LinkInput, MultiDlTui, _classify_links
+from tui.app import LinkInput, MultiDlTui, QueueTable, _classify_links
 
 
 def make_app(tmp_path, *, run_dispatcher=False):
@@ -165,4 +167,65 @@ async def test_enter_adds_space_separated_links_and_ctrl_j_breaks_line(tmp_path)
         await pilot.pause()
         assert area.text.endswith("\n\n")
         assert queue.count_remaining() == 2  # line breaks must not submit
+
+
+@pytest.mark.asyncio
+async def test_queue_columns_host_and_no_removed_controls(tmp_path):
+    app, queue = make_app(tmp_path)
+    queue.add("https://www.example.com/a.jpg")
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        table = app.query_one("#queue-table", QueueTable)
+        assert [str(column.label) for column in table.columns.values()] == [
+            "#", "Engine", "Link", "Host", "Destination", "Status", "Priority",
+        ]
+        for selector in ("#queue-detail", "#btn-queue-clear"):
+            with pytest.raises(NoMatches):
+                app.query_one(selector)
+        await app._refresh_queue()
+        assert table.row_count == 1
+        assert str(table.get_cell_at(Coordinate(0, 3))) == "example.com"
+
+
+@pytest.mark.asyncio
+async def test_queue_priority_moves_to_top_and_bottom(tmp_path):
+    app, queue = make_app(tmp_path)
+    queue.add("https://example.com/a.jpg")
+    queue.add("https://example.com/b.jpg")
+    third = queue.add("https://example.com/c.jpg")
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        await app._refresh_queue()
+        table = app.query_one("#queue-table", QueueTable)
+        await app._move_priority(third.id, to_top=True)
+        assert table.coordinate_to_cell_key(Coordinate(0, 0)).row_key.value == third.id
+        await app._move_priority(third.id, to_top=False)
+        last = table.row_count - 1
+        assert table.coordinate_to_cell_key(Coordinate(last, 0)).row_key.value == third.id
+
+
+@pytest.mark.asyncio
+async def test_priority_cell_click_moves_item_top_then_bottom(tmp_path):
+    app, queue = make_app(tmp_path)
+    queue.add("https://example.com/a.jpg")
+    target = queue.add("https://example.com/b.jpg")
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        app.action_activate("tab-queue")
+        await pilot.pause()
+        await app._refresh_queue()
+        table = app.query_one("#queue-table", QueueTable)
+
+        region = table._get_cell_region(Coordinate(1, 6))
+        await pilot.click("#queue-table", offset=(region.x + 1, region.y))
+        assert await _wait_until(
+            lambda: table.row_count
+            and table.coordinate_to_cell_key(Coordinate(0, 0)).row_key.value == target.id)
+
+        region = table._get_cell_region(Coordinate(0, 6))
+        await pilot.click("#queue-table", offset=(region.x + region.width - 2, region.y))
+        assert await _wait_until(
+            lambda: table.coordinate_to_cell_key(
+                Coordinate(table.row_count - 1, 0)).row_key.value == target.id)
+
 

@@ -80,12 +80,6 @@ Tabs:focus Tab.-active {
 .pane { padding: 0 2; }
 .hint { height: auto; color: #8b8799; }
 #add-preview { margin-top: 1; }
-.detail {
-    height: auto;
-    color: #8b8799;
-    padding: 1 1 0 1;
-    border-top: solid #2a2a35;
-}
 .actions {
     height: auto;
     margin-top: 0;

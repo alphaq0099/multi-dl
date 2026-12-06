@@ -232,6 +232,16 @@ class QueueManager:
             self.save()
 
     @transaction
+    def set_priority(self, item_id: str, priority: int) -> bool:
+        """Set an item's priority; higher values are dispatched first."""
+        item = self._items.get(item_id)
+        if item is None:
+            return False
+        item.priority = int(priority)
+        self.save()
+        return True
+
+    @transaction
     def release_claim(self, item_id: str) -> bool:
         """Requeue an item this process claimed but never handed to a worker.
 

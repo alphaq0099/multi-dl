@@ -20,6 +20,7 @@ from rich.text import Text
 from textual import events
 from textual.app import App, ComposeResult
 from textual.containers import Container, Horizontal, Vertical, VerticalScroll
+from textual.coordinate import Coordinate
 from textual.message import Message
 from textual.screen import ModalScreen
 from textual.theme import Theme
@@ -127,6 +128,38 @@ class LinkInput(TextArea):
             self.insert("\n")
             return
         await super()._on_key(event)
+
+
+class QueueTable(DataTable):
+    """Queue table; the Priority cell's halves move an item top or bottom."""
+
+    class PriorityClicked(Message):
+        """Left half of the Priority cell = top, right half = bottom."""
+
+        def __init__(self, item_id: str, *, to_top: bool) -> None:
+            self.item_id = item_id
+            self.to_top = to_top
+            super().__init__()
+
+    async def _on_click(self, event: events.Click) -> None:
+        meta = event.style.meta
+        row_index = meta.get("row", -1)
+        column_index = meta.get("column", -1)
+        if row_index >= 0 and column_index >= 0:
+            try:
+                row_key, column_key = self.coordinate_to_cell_key(
+                    Coordinate(row_index, column_index))
+            except Exception:
+                row_key = column_key = None
+            if column_key is not None and column_key.value == "priority":
+                region = self._get_cell_region(Coordinate(row_index, column_index))
+                click_x = event.x + self.scroll_offset.x
+                to_top = click_x < region.x + region.width / 2
+                self.post_message(self.PriorityClicked(
+                    str(row_key.value or ""), to_top=to_top))
+                event.stop()
+                return
+        await super()._on_click(event)
 
 
 class FilterOptions(ModalScreen[Optional[Dict[str, Any]]]):
@@ -421,15 +454,19 @@ class MultiDlTui(App[None]):
 
     def _compose_queue(self) -> ComposeResult:
         with Vertical(classes="pane"):
-            table = DataTable(id="queue-table", cursor_type="row", zebra_stripes=False)
-            table.add_columns("#", "Engine", "Link", "Status", "Destination")
+            table = QueueTable(id="queue-table", cursor_type="row", zebra_stripes=False)
+            table.add_column("#", width=3, key="idx")
+            table.add_column("Engine", width=10, key="engine")
+            table.add_column("Link", width=36, key="link")
+            table.add_column("Host", width=13, key="host")
+            table.add_column("Destination", width=18, key="dest")
+            table.add_column("Status", width=7, key="status")
+            table.add_column("Priority", width=8, key="priority")
             yield table
-            yield Static("Selected: —", id="queue-detail", classes="detail")
             with Horizontal(classes="actions"):
-                yield Button("Start queue", id="btn-queue-start", variant="primary")
                 yield Button("Remove", id="btn-queue-remove")
                 yield Button("Retry failed", id="btn-queue-retry")
-                yield Button("Clear finished", id="btn-queue-clear")
+                yield Button("Start queue", id="btn-queue-start", variant="primary")
 
     def _compose_downloads(self) -> ComposeResult:
         with Vertical(classes="pane"):
@@ -576,7 +613,7 @@ class MultiDlTui(App[None]):
     async def _refresh_queue(self) -> None:
         items = await run_blocking(self.queue.list_all)
         pending = [i for i in items if i.status in (TaskStatus.QUEUED, TaskStatus.PENDING)]
-        signature = [(i.id, i.status.value, i.url) for i in pending]
+        signature = [(i.id, i.status.value, i.url, i.priority) for i in pending]
         if signature != self._queue_signature:
             self._queue_signature = signature
             table = self.query_one("#queue-table", DataTable)
@@ -586,32 +623,30 @@ class MultiDlTui(App[None]):
                     str(index),
                     Text(item.backend or "auto", style=TUI_THEME.accent),
                     item.url,
-                    Text(item.status.value, style=TUI_THEME.success),
+                    self._host(item.url),
                     self._destination(item),
+                    Text(item.status.value, style=TUI_THEME.success),
+                    self._priority_cell(item.priority),
                     key=item.id,
                 )
-        self._update_queue_detail()
 
-    def _update_queue_detail(self) -> None:
-        table = self.query_one("#queue-table", DataTable)
-        detail = self.query_one("#queue-detail", Static)
-        if table.row_count == 0:
-            detail.update("Selected: —")
-            return
+    @staticmethod
+    def _host(url: str) -> str:
         try:
-            row_key = table.coordinate_to_cell_key(table.cursor_coordinate).row_key
-            item = self.queue.get_item(row_key.value or "")
-        except Exception:
-            item = None
-        if item is None:
-            detail.update("Selected: —")
-            return
-        detail.update(
-            f"Selected: {escape(item.url)}\n"
-            f"[dim]priority {item.priority} · added "
-            f"{item.added_at.strftime('%Y-%m-%d %H:%M')} · "
-            f"destination {escape(self._destination(item))}[/]"
-        )
+            host = urlparse(url).hostname or ""
+        except ValueError:
+            return ""
+        return host[4:] if host.startswith("www.") else host
+
+    @staticmethod
+    def _priority_cell(priority: int) -> Text:
+        cell = Text()
+        top_style = f"bold {TUI_THEME.accent}" if priority > 0 else MUTED
+        bottom_style = f"bold {TUI_THEME.accent}" if priority < 0 else MUTED
+        cell.append("▲", style=top_style)
+        cell.append(" ", style=MUTED)
+        cell.append("▼", style=bottom_style)
+        return cell
 
     async def _refresh_failed(self) -> None:
         items = await run_blocking(self.queue.list_all, TaskStatus.FAILED)
@@ -759,8 +794,6 @@ class MultiDlTui(App[None]):
             asyncio.create_task(self._remove_selected())
         elif button == "btn-queue-retry":
             asyncio.create_task(self._retry_failed())
-        elif button == "btn-queue-clear":
-            asyncio.create_task(self._clear_finished())
         elif button == "btn-failed-retry":
             asyncio.create_task(self._retry_selected())
         elif button == "btn-failed-retry-all":
@@ -781,9 +814,8 @@ class MultiDlTui(App[None]):
         if event.input.id == "archive-search":
             asyncio.create_task(self._refresh_archive(event.value.strip()))
 
-    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
-        if event.data_table.id == "queue-table":
-            self._update_queue_detail()
+    def on_queue_table_priority_clicked(self, event: QueueTable.PriorityClicked) -> None:
+        asyncio.create_task(self._move_priority(event.item_id, to_top=event.to_top))
 
     def _apply_filters(self, options: Optional[Dict[str, Any]]) -> None:
         if options is None:
@@ -901,10 +933,19 @@ class MultiDlTui(App[None]):
         await self._ensure_runner()
         self.notify(f"Re-queued {count} failed item(s)")
 
-    async def _clear_finished(self) -> None:
-        count = await run_blocking(self.queue.clear, TaskStatus.COMPLETED)
+    async def _move_priority(self, item_id: str, *, to_top: bool) -> None:
+        items = await run_blocking(self.queue.list_all)
+        if not items:
+            return
+        priorities = [item.priority for item in items]
+        target = max(priorities) + 1 if to_top else min(priorities) - 1
+        moved = await run_blocking(self.queue.set_priority, item_id, target)
+        if not moved:
+            return
+        self._queue_signature = None
         await self._refresh_queue()
-        self.notify(f"Cleared {count} finished item(s)")
+        self.notify("Moved to top" if to_top else "Moved to bottom",
+                    severity="information")
 
     async def _clear_failed(self) -> None:
         count = await run_blocking(self.queue.clear, TaskStatus.FAILED)

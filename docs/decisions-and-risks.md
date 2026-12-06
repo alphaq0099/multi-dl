@@ -147,8 +147,12 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   terminal reports it — Textual's win32 driver delivers Shift+Enter as plain Enter).
   **Filter** opens link-aware options (audio/video/images, resolution, force/no-archive);
   Stop requeues; Watch toggles the shared clipboard controller.
-- **Queue** is a real table (`# Engine Link Status Destination`) with selected-item
-  detail, start/remove/retry/clear actions. **Downloads** shows active cards with the
+- **Queue** is a real table (`# Engine Link Host Destination Status Priority`) that
+  fills the pane width; clicks on the left/right half of a Priority cell move the
+  item to the top/bottom (`QueueManager.set_priority`, max+1 / min-1). There is no
+  selected-item detail line and no Clear-finished button — completed items move to
+  Downloads/Archive automatically; actions are Remove, Retry failed, Start queue
+  (rightmost), flush under the table. **Downloads** shows active cards with the
   agreed fields; **Failed** retries; **Archive** searches SQLite; **Settings** saves
   non-secret keys; **Logs** is a `Ctrl+L` modal fed by a bounded handler.
 - **Design language** matches the agreed reference: dark low-contrast surfaces, one

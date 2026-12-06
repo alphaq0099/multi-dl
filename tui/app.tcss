@@ -85,6 +85,8 @@ Tabs:focus Tab.-active {
     margin-top: 0;
     align-horizontal: right;
 }
+.queue-actions { align-horizontal: left; }
+.actions-fill { width: 1fr; }
 .actions Button { margin-left: 1; }
 
 #link-input {
@@ -251,13 +253,32 @@ VerticalScroll {
 .settings-row Input { width: 1fr; }
 .settings-row Checkbox { width: auto; height: 1; margin-top: 1; padding: 0; }
 
-FilterOptions, LogsScreen { align: center middle; }
+FilterOptions, SaveLinksModal, LoadSaveModal, LogsScreen { align: center middle; }
 #adv-box {
     width: 64;
     height: auto;
     padding: 1 2;
     background: #1a1922;
     border: round #6b4fae;
+}
+#save-box, #load-box {
+    width: 72;
+    height: auto;
+    padding: 1 2;
+    background: #1a1922;
+    border: round #6b4fae;
+}
+#save-box OptionList, #load-box OptionList {
+    height: auto;
+    max-height: 8;
+    margin: 1 0;
+    border: none;
+    background: transparent;
+}
+#save-box OptionList > .option-list--option-highlighted,
+#load-box OptionList > .option-list--option-highlighted {
+    color: #efe9ff;
+    background: #2a2340;
 }
 #logs-box {
     width: 110;

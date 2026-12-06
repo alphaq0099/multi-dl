@@ -153,8 +153,16 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   scrollbar; clicks on the left/right half of a Priority cell move the
   item to the top/bottom (`QueueManager.set_priority`, max+1 / min-1). There is no
   selected-item detail line and no Clear-finished button — completed items move to
-  Downloads/Archive automatically; actions are Remove, Retry failed, Start queue
-  (rightmost), flush under the table. **Downloads** shows 3-row active cards (title,
+  Downloads/Archive automatically. New links auto-start: **Download**/Enter enqueue and
+  run, **Pause** stops claiming new items while active cards finish, and **Resume**
+  continues (a queue persisted from a previous session does not auto-start). **Save For
+  Later** appends validated links to `data/saves/<name>.txt` (append+dedupe, never
+  queues); **Load Save** (far left in Queue) reads one, skips URLs already active, and
+  enqueues+starts the rest. Cards are click-selectable; `x`/`Del` stops only that worker
+  (`QueueDispatcher.cancel_item`) and moves the item to Failed (`Retry` resumes),
+  while `s` stops the batch and re-queues interrupted items.
+  Actions are Load Save, Remove, Retry failed, Resume/Pause, flush under the table.
+  **Downloads** shows 3-row active cards (title,
   metrics, status — no extra top padding); the engine label and left bar are
   colour-coded per engine using the CLI palette (yt-dlp red, gallery-dl yellow,
   telegram blue, terabox cyan, cyberdrop magenta, anypic green); the progress bar

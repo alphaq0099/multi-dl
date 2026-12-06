@@ -134,7 +134,7 @@ python multi-dl-gui.py
 
 ### 3. Terminal UI (`multi-dl tui`)
 
-The tabbed Textual UI: **Add Links · Queue · Downloads · Failed · Archive · Settings** (logs live behind `Ctrl+L`). Paste links space- or line-separated, then press **Enter** (same as **Add to Queue**) to enqueue; nothing starts until you press **Jump Queue** or **Start queue**. **Ctrl+J** inserts a line break (Shift+Enter where the terminal reports it). The input never blocks, so you can keep adding while downloads run. **Filter** opens link-aware options (audio/video/images, resolution, force) for the next add. To check the layout without downloading anything, run `python multi-dl.py tui --demo`: it seeds three fake download cards, uses throw-away state, and never starts the dispatcher.
+The tabbed Textual UI: **Add Links · Queue · Downloads · Failed · Archive · Settings** (logs live behind `Ctrl+L`). Paste links space- or line-separated and press **Enter** (same as **Download**) to queue and start immediately. **Save For Later** appends the links to a named list in `data/saves/`; **Load Save** in the Queue tab queues and starts a saved list. The input never blocks, so you can keep adding while downloads run. **Ctrl+J** inserts a line break, right-click or **Ctrl+V** pastes. New links start automatically; a queue persisted from a previous session waits for **Resume**. **Pause** stops claiming new items while active cards finish, and **x** stops the selected download card (it moves to Failed; Retry resumes from the partial file). **Filter** opens link-aware options (audio/video/images, resolution, force) for the next add. To check the layout without downloading anything, run `python multi-dl.py tui --demo`: it seeds three fake download cards, uses throw-away state, and never starts the dispatcher.
 
 ```bash
 python multi-dl.py tui
@@ -145,6 +145,7 @@ python multi-dl.py tui
 | `Ctrl+1` … `Ctrl+6` | Switch tabs |
 | `a` | Focus the Add Links input |
 | `s` | Stop the active batch (interrupted items are re-queued) |
+| `x` / `Del` | Stop the selected download card only |
 | `r` | Retry failed items |
 | `Ctrl+W` | Toggle clipboard watch (off by default) |
 | `Ctrl+L` | Open the logs panel |

@@ -27,23 +27,30 @@ from textual.coordinate import Coordinate
 from textual.message import Message
 from textual.screen import ModalScreen
 from textual.theme import Theme
+from textual.widgets.option_list import Option
 from textual.widgets import (
     Button,
     Checkbox,
+    ContentSwitcher,
     DataTable,
     Input,
     Label,
+    OptionList,
     ProgressBar,
     RichLog,
     Static,
     Tab,
     Tabs,
-    ContentSwitcher,
     TextArea,
 )
 
 from core.archive import ArchiveManager
-from core.clipboard import ClipboardWatcher, ClipboardWatcherController, extract_urls
+from core.clipboard import (
+    ClipboardWatcher,
+    ClipboardWatcherController,
+    extract_urls,
+    get_clipboard_text,
+)
 from core.config import ConfigManager
 from core.dispatcher import QueueDispatcher
 from core.files import safe_name
@@ -53,6 +60,7 @@ from core.gui_tracker import GuiDownloadSlot, GuiMultiBarTracker
 from core.models import QueueItem, TaskStatus
 from core.queue_manager import QueueManager
 from core.router import URLRouter
+from core.saved_links import append_save, list_saves, read_save
 from core.url_guard import check_url
 from core.url_unwrap import unwrap_media_url
 from core.workers import run_blocking
@@ -123,6 +131,13 @@ class LinkInput(TextArea):
         """Posted when the user presses Enter in the link box."""
 
     async def _on_key(self, event: events.Key) -> None:
+        if event.key in ("ctrl+v", "ctrl+shift+v"):
+            text = get_clipboard_text()
+            if text:
+                self.insert(text)
+            event.stop()
+            event.prevent_default()
+            return
         if event.key == "enter":
             event.stop()
             event.prevent_default()
@@ -136,6 +151,16 @@ class LinkInput(TextArea):
             self.insert("\n")
             return
         await super()._on_key(event)
+
+    async def _on_mouse_down(self, event: events.MouseDown) -> None:
+        if event.button == 3:
+            text = get_clipboard_text()
+            if text:
+                self.insert(text)
+            self.focus()
+            event.stop()
+            return
+        await super()._on_mouse_down(event)
 
 
 class QueueTable(DataTable):
@@ -236,6 +261,116 @@ class FilterOptions(ModalScreen[Optional[Dict[str, Any]]]):
         self.dismiss(options)
 
 
+class SaveLinksModal(ModalScreen[Optional[str]]):
+    """Choose or create a named link list to append the pasted links to."""
+
+    BINDINGS = [("escape", "cancel", "Cancel")]
+
+    def __init__(self, urls: List[str]) -> None:
+        super().__init__()
+        self.urls = urls
+        self._saves = list_saves()
+
+    def compose(self) -> ComposeResult:
+        with Container(id="save-box"):
+            yield Static("Save links for later", classes="modal-title")
+            yield Static(
+                f"{len(self.urls)} link(s) — existing files append and de-duplicate.",
+                classes="hint")
+            if self._saves:
+                yield OptionList(
+                    *[Option(f"{save.name}  ({save.count})", id=save.name)
+                      for save in self._saves],
+                    id="save-list")
+            else:
+                yield Static("No saved files yet — type a new name.", classes="hint")
+            yield Input(placeholder="file name (new or existing)", id="save-name")
+            with Horizontal(classes="actions"):
+                yield Button("Cancel", id="save-cancel")
+                yield Button("Save", id="save-ok", variant="primary")
+
+    def on_mount(self) -> None:
+        self.query_one("#save-name", Input).focus()
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        event.stop()
+        field = self.query_one("#save-name", Input)
+        field.value = str(event.option.id or "")
+        field.focus()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        self._submit()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "save-ok":
+            self._submit()
+        else:
+            self.dismiss(None)
+
+    def _submit(self) -> None:
+        name = self.query_one("#save-name", Input).value.strip()
+        if not name:
+            self.app.notify("Enter a file name.", severity="warning")
+            return
+        self.dismiss(name)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
+class LoadSaveModal(ModalScreen[Optional[str]]):
+    """Pick a saved link list to enqueue and start."""
+
+    BINDINGS = [("escape", "cancel", "Cancel")]
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._saves = list_saves()
+
+    def compose(self) -> ComposeResult:
+        with Container(id="load-box"):
+            yield Static("Load saved links", classes="modal-title")
+            if self._saves:
+                yield Static("Links are queued at normal priority and started.",
+                             classes="hint")
+                yield OptionList(
+                    *[Option(f"{save.name}  ({save.count})", id=save.name)
+                      for save in self._saves],
+                    id="load-list")
+            else:
+                yield Static("No saved files yet — use Save For Later first.",
+                             classes="hint")
+            with Horizontal(classes="actions"):
+                yield Button("Cancel", id="load-cancel")
+                yield Button("Load & Download", id="load-ok", variant="primary")
+
+    def on_mount(self) -> None:
+        lists = self.query(OptionList)
+        if lists:
+            lists.first(OptionList).focus()
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        event.stop()
+        self.dismiss(str(event.option.id or ""))
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "load-ok":
+            options = self.query(OptionList)
+            if not options:
+                self.app.notify("No saved files to load.", severity="warning")
+                return
+            option = options.first(OptionList).highlighted_option
+            if option is None:
+                self.app.notify("Choose a saved file first.", severity="warning")
+                return
+            self.dismiss(str(option.id or ""))
+        else:
+            self.dismiss(None)
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
 class LogsScreen(ModalScreen[None]):
     """Scrollback of captured log records (Ctrl+L)."""
 
@@ -264,9 +399,23 @@ class LogsScreen(ModalScreen[None]):
 class DownloadCard(Container):
     """One active download: title, aligned metrics, optional status line."""
 
+    can_focus = True
+
+    class Selected(Message):
+        """Posted when the user clicks a download card."""
+
+        def __init__(self, slot_id: int) -> None:
+            self.slot_id = slot_id
+            super().__init__()
+
     def __init__(self, slot: GuiDownloadSlot) -> None:
         super().__init__(classes="download-card")
         self.slot_id = slot.slot_id
+
+    def on_click(self, event: events.Click) -> None:
+        self.focus()
+        self.post_message(self.Selected(self.slot_id))
+        event.stop()
 
     def compose(self) -> ComposeResult:
         sid = self.slot_id
@@ -287,7 +436,8 @@ class DownloadCard(Container):
     def update_from(self, slot: GuiDownloadSlot) -> None:
         sid = self.slot_id
         color = _engine_color(slot.backend)
-        self.styles.border_left = ("thick", color)
+        selected = getattr(self.app, "_selected_slot", None) == self.slot_id
+        self.styles.border_left = ("thick", "#efe9ff" if selected else color)
         self.styles.background_tint = Color.parse(color).with_alpha(0.07)
         slug = re.sub(r"[^a-z0-9]+", "-", (slot.backend or "auto").lower()).strip("-") or "auto"
         for existing in list(self.classes):
@@ -365,6 +515,8 @@ class MultiDlTui(App[None]):
         ("r", "retry_failed", "Retry"),
         ("ctrl+l", "show_logs", "Logs"),
         ("ctrl+w", "toggle_watch", "Watch"),
+        ("x", "stop_selected", "Stop card"),
+        ("delete", "stop_selected", "Stop card"),
         ("ctrl+q", "quit", "Quit"),
     ]
 
@@ -410,6 +562,8 @@ class MultiDlTui(App[None]):
         self._task_options: Dict[str, Any] = {}
         self._cards: Dict[int, DownloadCard] = {}
         self._demo_slots: List[Dict[str, Any]] = []
+        self._selected_slot: Optional[int] = None
+        self._save_candidates: List[str] = []
         self._queue_signature: List[tuple] = []
         self._queue_widths: Optional[Dict[str, int]] = None
         self._failed_signature: List[tuple] = []
@@ -493,8 +647,8 @@ class MultiDlTui(App[None]):
     def _compose_add(self) -> ComposeResult:
         with Vertical(classes="pane"):
             yield Static(
-                "Paste links (space or line separated) — Enter adds to queue · "
-                "Ctrl+J for a new line.",
+                "Paste links (space or line separated) — Enter downloads · "
+                "Ctrl+J for a new line · right-click pastes.",
                 classes="hint")
             area = LinkInput(soft_wrap=True, id="link-input")
             area.border_title = "Paste links"
@@ -503,8 +657,10 @@ class MultiDlTui(App[None]):
             yield Static("", id="last-used", classes="hint")
             with Horizontal(classes="actions"):
                 yield Button("Filter", id="btn-advanced", tooltip="Filter options for these links")
-                yield Button("Jump Queue", id="btn-start-now", tooltip="Queue at the front and start")
-                yield Button("Add To Queue", id="btn-add", variant="primary", tooltip="Queue without starting")
+                yield Button("Save For Later", id="btn-save-later",
+                             tooltip="Append these links to a named saved list")
+                yield Button("Download", id="btn-download", variant="primary",
+                             tooltip="Queue and start downloading now")
 
     def _compose_queue(self) -> ComposeResult:
         with Vertical(classes="pane"):
@@ -516,10 +672,13 @@ class MultiDlTui(App[None]):
             table.add_column("Destination", width=25, key="dest")
             table.add_column("Priority", width=8, key="priority")
             yield table
-            with Horizontal(classes="actions"):
+            with Horizontal(classes="actions queue-actions"):
+                yield Button("Load Save", id="btn-queue-load",
+                             tooltip="Queue and start a saved list")
+                yield Static("", classes="actions-fill")
                 yield Button("Remove", id="btn-queue-remove")
                 yield Button("Retry failed", id="btn-queue-retry")
-                yield Button("Start queue", id="btn-queue-start", variant="primary")
+                yield Button("Resume", id="btn-queue-start", variant="primary")
 
     def _compose_downloads(self) -> ComposeResult:
         with Vertical(classes="pane"):
@@ -671,6 +830,7 @@ class MultiDlTui(App[None]):
             if self._runner is not None and self._runner.done():
                 self._runner = None
                 self._runner_state = "Idle"
+                self._update_queue_control()
             if (self._auto_run and self._runner is None
                     and await run_blocking(self.queue.count_remaining) > 0):
                 await self._ensure_runner()
@@ -699,6 +859,7 @@ class MultiDlTui(App[None]):
         text.append(f"{format_bytes(int(speed))}/s", style=f"bold {TUI_THEME.success}")
         text.append(f"  ·  {self._runner_state}", style=MUTED)
         self.query_one("#status-left", Static).update(text)
+        self._update_queue_control()
 
     def _queue_column_widths(self, table: DataTable) -> Dict[str, int]:
         # Reserve one cell for a vertical scrollbar so fitting never causes a
@@ -794,6 +955,8 @@ class MultiDlTui(App[None]):
                 self._cards[sid] = card
                 await self.query_one("#active-list", VerticalScroll).mount(card)
             card.update_from(slot)
+        if self._selected_slot not in active:
+            self._selected_slot = None
         self.query_one("#downloads-empty", Static).display = not active
 
     async def _refresh_archive(self, query: str = "") -> None:
@@ -815,15 +978,20 @@ class MultiDlTui(App[None]):
         if not self.run_dispatcher:
             return
         if self._runner is not None and not self._runner.done():
+            if self.dispatcher.is_paused:
+                self.dispatcher.resume()
+                self._runner_state = "Running"
             return
         if await run_blocking(self.queue.count_remaining) <= 0:
             return
+        self.dispatcher.resume()
         self._auto_run = True
         self._runner_state = "Running"
         self._runner = asyncio.create_task(
             self.dispatcher.run(quiet=True, tracker=self.tracker))
+        self._update_queue_control()
 
-    async def _ingest(self, urls: List[str], *, start_now: bool) -> List[str]:
+    def _validate_links(self, urls: List[str]) -> tuple[List[str], List[str]]:
         allowed: List[str] = []
         blocked: List[str] = []
         for raw in urls:
@@ -833,6 +1001,10 @@ class MultiDlTui(App[None]):
                 allowed.append(candidate)
             else:
                 blocked.append(check.reason)
+        return allowed, blocked
+
+    async def _ingest(self, urls: List[str], *, start_now: bool) -> List[str]:
+        allowed, blocked = self._validate_links(urls)
         if blocked:
             self.notify(f"Blocked {len(blocked)} link(s): {blocked[0]}",
                         severity="warning", title="URL guard")
@@ -876,6 +1048,105 @@ class MultiDlTui(App[None]):
             return "Last used: defaults"
         return "Last used: " + ", ".join(f"{k}={v}" for k, v in self._task_options.items())
 
+    # ------------------------------------------------------------ saved lists
+
+    def action_save_later(self) -> None:
+        urls = self._links_from_input()
+        if not urls:
+            self.notify("Paste at least one link first.", severity="warning")
+            return
+        allowed, blocked = self._validate_links(urls)
+        if blocked:
+            self.notify(f"Skipped {len(blocked)} blocked link(s): {blocked[0]}",
+                        severity="warning", title="URL guard")
+        if not allowed:
+            return
+        self._save_candidates = allowed
+        self.push_screen(SaveLinksModal(allowed), self._save_later_result)
+
+    def _save_later_result(self, name: Optional[str]) -> None:
+        if not name:
+            self._save_candidates = []
+            return
+        asyncio.create_task(self._save_later(name))
+
+    async def _save_later(self, name: str) -> None:
+        urls = self._save_candidates
+        self._save_candidates = []
+        try:
+            added, skipped = await run_blocking(append_save, name, urls)
+        except Exception as exc:
+            self.notify(f"Could not save: {exc}", severity="error")
+            return
+        message = f"Saved {added} link(s) to {name}"
+        if skipped:
+            message += f" · {skipped} skipped"
+        self.notify(message, title="Save For Later")
+
+    def action_load_save(self) -> None:
+        self.push_screen(LoadSaveModal(), self._load_save_result)
+
+    def _load_save_result(self, name: Optional[str]) -> None:
+        if name:
+            asyncio.create_task(self._load_saved(name))
+
+    async def _load_saved(self, name: str) -> None:
+        try:
+            raw = await run_blocking(read_save, name)
+        except Exception as exc:
+            self.notify(f"Could not load {name}: {exc}", severity="error")
+            return
+        if not raw:
+            self.notify(f"{name} has no links.", severity="warning")
+            return
+        allowed, _blocked = self._validate_links(raw)
+        items = await run_blocking(self.queue.list_all)
+        active = {item.url for item in items
+                  if item.status in (TaskStatus.QUEUED, TaskStatus.PENDING,
+                                     TaskStatus.DOWNLOADING)}
+        unique: List[str] = []
+        for url in allowed:
+            if url in active or url in unique:
+                continue
+            unique.append(url)
+        if not unique:
+            self.notify(f"No new links to load from {name}.", severity="information")
+            return
+        await self._ingest(unique, start_now=True)
+        skipped = len(raw) - len(unique)
+        message = f"Loaded {len(unique)} link(s) from {name}"
+        if skipped:
+            message += f" · {skipped} skipped"
+        self.notify(message, title="Load Save")
+
+    async def _toggle_queue(self) -> None:
+        if self._runner is not None and not self._runner.done():
+            if self.dispatcher.is_paused:
+                self.dispatcher.resume()
+                self._runner_state = "Running"
+                self.notify("Queue resumed.", severity="information")
+            else:
+                self.dispatcher.pause()
+                self._runner_state = "Paused"
+                self.notify("Queue paused; active downloads continue.",
+                            severity="information")
+        else:
+            self._auto_run = True
+            await self._ensure_runner()
+            if self._runner is None:
+                self.notify("No queued items.", severity="information")
+        self._update_queue_control()
+
+    def _update_queue_control(self) -> None:
+        try:
+            button = self.query_one("#btn-queue-start", Button)
+        except Exception:
+            return
+        if self._runner is not None and not self._runner.done():
+            button.label = "Resume" if self.dispatcher.is_paused else "Pause"
+        else:
+            button.label = "Resume"
+
     # ------------------------------------------------------------- events
 
     def on_text_area_changed(self, event: TextArea.Changed) -> None:
@@ -893,20 +1164,28 @@ class MultiDlTui(App[None]):
         preview.update(f"{len(urls)} link(s) detected"
                        + (f" · {blocked} blocked" if blocked else ""))
 
+    def on_download_card_selected(self, event: DownloadCard.Selected) -> None:
+        self._selected_slot = event.slot_id
+        for sid, card in self._cards.items():
+            slot = self.tracker.slots.get(sid)
+            if slot is not None:
+                card.update_from(slot)
+
     def on_link_input_submitted(self, event: LinkInput.Submitted) -> None:
-        asyncio.create_task(self._add_from_input(start_now=False))
+        asyncio.create_task(self._add_from_input(start_now=True))
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         button = event.button.id or ""
-        if button == "btn-add":
-            asyncio.create_task(self._add_from_input(start_now=False))
-        elif button == "btn-start-now":
+        if button == "btn-download":
             asyncio.create_task(self._add_from_input(start_now=True))
+        elif button == "btn-save-later":
+            self.action_save_later()
         elif button == "btn-advanced":
             self.push_screen(FilterOptions(self._links_from_input()), self._apply_filters)
+        elif button == "btn-queue-load":
+            self.action_load_save()
         elif button == "btn-queue-start":
-            self._auto_run = True
-            asyncio.create_task(self._ensure_runner())
+            asyncio.create_task(self._toggle_queue())
         elif button == "btn-queue-remove":
             asyncio.create_task(self._remove_selected())
         elif button == "btn-queue-retry":
@@ -955,14 +1234,36 @@ class MultiDlTui(App[None]):
         self.action_activate("tab-add")
         self.query_one("#link-input", TextArea).focus()
 
+    def action_stop_selected(self) -> None:
+        if self._selected_slot is None:
+            self.notify("Click a download card to select it first.",
+                        severity="information")
+            return
+        slot = self.tracker.slots.get(self._selected_slot)
+        if slot is None:
+            self.notify("That download has already finished.", severity="information")
+            self._selected_slot = None
+            return
+        if self._runner is None or self._runner.done():
+            self.notify("Nothing is running.", severity="information")
+            return
+        if self.dispatcher.cancel_item(slot.task_id):
+            self.notify(
+                f"Stopped {slot.file_name or slot.title} — retry from Failed to resume.",
+                severity="warning")
+        else:
+            self.notify("Could not stop that download.", severity="error")
+
     def action_stop_batch(self) -> None:
         self._auto_run = False
+        self.dispatcher.resume()
         if self._runner is not None and not self._runner.done():
             self._runner_state = "Stopping"
             self._runner.cancel()
             self.notify("Stopping… active items will be re-queued.", severity="warning")
         else:
             self.notify("Nothing is running.", severity="information")
+        self._update_queue_control()
 
     def action_toggle_watch(self) -> None:
         asyncio.create_task(self._toggle_watch())

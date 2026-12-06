@@ -3,10 +3,11 @@
 import asyncio
 
 import pytest
-from textual.widgets import ContentSwitcher, DataTable, Static, Tabs
+from textual.widgets import Button, ContentSwitcher, DataTable, Input, Static, Tabs
 from textual.coordinate import Coordinate
 from textual.css.query import NoMatches
 
+from core import saved_links
 from core.archive import ArchiveManager
 from core.config import ConfigManager
 from core.dispatcher import QueueDispatcher
@@ -323,3 +324,142 @@ async def test_long_download_title_keeps_the_count_visible(tmp_path):
         assert title.region.y < file_widget.region.y
         assert file_widget.region.y == count.region.y
         assert file_widget.region.right <= count.region.x
+
+
+@pytest.mark.asyncio
+async def test_download_and_enter_request_autostart(tmp_path, monkeypatch):
+    calls = []
+
+    async def fake_add(self, *, start_now):
+        calls.append(start_now)
+
+    monkeypatch.setattr(MultiDlTui, "_add_from_input", fake_add)
+    app, _queue = make_app(tmp_path)
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        await pilot.click("#btn-download")
+        await pilot.pause()
+        app.query_one("#link-input", LinkInput).focus()
+        await pilot.press("enter")
+        await pilot.pause()
+    assert calls == [True, True]
+
+
+@pytest.mark.asyncio
+async def test_save_for_later_appends_without_queueing(tmp_path, monkeypatch):
+    monkeypatch.setattr("tui.app.list_saves", lambda: [])
+    monkeypatch.setattr(
+        "tui.app.append_save",
+        lambda name, urls: saved_links.append_save(name, urls, tmp_path))
+    app, queue = make_app(tmp_path)
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        app.query_one("#link-input").text = "https://example.com/a.jpg"
+        await pilot.pause()
+        app.action_save_later()
+        await pilot.pause()
+        app.screen.query_one("#save-name", Input).value = "later"
+        await pilot.click("#save-ok")
+        assert await _wait_until(lambda: (tmp_path / "later.txt").exists())
+    text = (tmp_path / "later.txt").read_text(encoding="utf-8")
+    assert "https://example.com/a.jpg" in text
+    assert queue.count_remaining() == 0
+
+
+@pytest.mark.asyncio
+async def test_load_save_queues_and_skips_active_duplicates(tmp_path, monkeypatch):
+    saved_links.append_save(
+        "batch", ["https://example.com/a.jpg", "https://example.com/b.jpg"], tmp_path)
+    monkeypatch.setattr(
+        "tui.app.read_save",
+        lambda name: saved_links.read_save(name, tmp_path))
+    app, queue = make_app(tmp_path)
+    queue.add("https://example.com/a.jpg")
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        await app._load_saved("batch")
+        assert queue.count_remaining() == 2
+
+
+@pytest.mark.asyncio
+async def test_right_click_and_ctrl_v_paste(tmp_path, monkeypatch):
+    monkeypatch.setattr("tui.app.get_clipboard_text",
+                        lambda: "https://example.com/paste.jpg")
+    app, _queue = make_app(tmp_path)
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        area = app.query_one("#link-input", LinkInput)
+        area.focus()
+        await pilot.click("#link-input", offset=(3, 2), button=3)
+        await pilot.pause()
+        assert "https://example.com/paste.jpg" in area.text
+        area.text = ""
+        await pilot.press("ctrl+v")
+        await pilot.pause()
+        assert "https://example.com/paste.jpg" in area.text
+
+
+@pytest.mark.asyncio
+async def test_pause_resume_flags_and_unknown_cancel(tmp_path):
+    app, _queue = make_app(tmp_path)
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        dispatcher = app.dispatcher
+        assert dispatcher.is_paused is False
+        dispatcher.pause()
+        assert dispatcher.is_paused is True
+        dispatcher.resume()
+        assert dispatcher.is_paused is False
+        assert dispatcher.cancel_item("missing-item") is False
+
+
+@pytest.mark.asyncio
+async def test_clicking_a_card_selects_it(tmp_path):
+    app, _queue = make_app(tmp_path)
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        app.action_activate("tab-downloads")
+        await pilot.pause()
+        sid = app.tracker.assign_slot("card", "yt-dlp", "https://youtu.be/x")
+        app.tracker.update_slot(sid, percent=10.0, phase="downloading")
+        await app._refresh_downloads()
+        await pilot.pause()
+        card = app.query_one(".download-card")
+        await pilot.click(card)
+        await pilot.pause()
+        assert app._selected_slot == sid
+        assert "-selected" not in card.classes  # selection is the bright left bar
+        assert str(card.styles.border_left[1]) != ""
+
+
+@pytest.mark.asyncio
+async def test_queue_actions_expose_load_save_and_resume(tmp_path):
+    app, _queue = make_app(tmp_path)
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        assert app.query_one("#btn-queue-load", Button).label.plain == "Load Save"
+        assert app.query_one("#btn-queue-start", Button).label.plain == "Resume"
+        assert "Save For Later" in str(app.query_one("#btn-save-later", Button).label)
+        assert "Download" in str(app.query_one("#btn-download", Button).label)
+
+
+@pytest.mark.asyncio
+async def test_download_starts_the_runner(tmp_path, monkeypatch):
+    app, _queue = make_app(tmp_path, run_dispatcher=False)
+    app.run_dispatcher = True
+    started = asyncio.Event()
+    release = asyncio.Event()
+
+    async def fake_run(*, quiet=True, tracker=None):
+        started.set()
+        await release.wait()
+
+    monkeypatch.setattr(app.dispatcher, "run", fake_run)
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        app.query_one("#link-input").text = "https://example.com/a.jpg"
+        await pilot.pause()
+        await pilot.click("#btn-download")
+        assert await _wait_until(started.is_set)
+        assert app._runner is not None
+        release.set()

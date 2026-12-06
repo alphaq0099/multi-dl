@@ -44,6 +44,32 @@ class QueueDispatcher:
         self.archive = archive or ArchiveManager(self.config.archive_db_path)
         self.router = router or URLRouter.create_default(config=self.config)
         self._engine_semaphores = {}
+        self._paused = False
+        self._task_handles: Dict[str, asyncio.Task] = {}
+        self._stop_items: Set[str] = set()
+
+    @property
+    def is_paused(self) -> bool:
+        """True while the dispatcher is not claiming new queue items."""
+        return self._paused
+
+    def pause(self) -> None:
+        """Stop claiming new items; active workers keep running."""
+        self._paused = True
+
+    def resume(self) -> None:
+        """Allow the dispatcher to claim queued items again."""
+        self._paused = False
+
+    def cancel_item(self, item_id: str) -> bool:
+        """Stop one running item; it is moved to Failed (Retry resumes)."""
+        key = str(item_id)
+        task = self._task_handles.get(key)
+        if task is None or task.done():
+            return False
+        self._stop_items.add(key)
+        task.cancel()
+        return True
 
     def _allow_private_hosts(self) -> bool:
         try:
@@ -230,8 +256,6 @@ class QueueDispatcher:
             return True, False, file_size, None, clean_display_path
 
         except asyncio.CancelledError:
-            await run_blocking(self.queue_manager.mark_status, item.id, TaskStatus.QUEUED,
-                               error='Interrupted; ready to resume')
             raise
         except Exception as e:
             err_msg = str(e)
@@ -278,6 +302,8 @@ class QueueDispatcher:
         """
         # Batch link ingestion with pre-routing
         self._engine_semaphores = {}
+        self._task_handles = {}
+        self._stop_items = set()
         if urls:
             await run_blocking(self.queue_manager.add_batch, urls, options=options,
                                allow_private=self._allow_private_hosts())
@@ -350,8 +376,8 @@ class QueueDispatcher:
         pending_claim: Optional[QueueItem] = None
         try:
             while True:
-                # Dispatch new tasks while slots are open
-                while len(active_tasks) < max_concurrent:
+                # Dispatch new tasks while slots are open and not paused
+                while not self._paused and len(active_tasks) < max_concurrent:
                     item = await run_blocking(
                         self.queue_manager.get_next_eligible,
                         active_engine_counts=active_engine_counts,
@@ -390,14 +416,28 @@ class QueueDispatcher:
                             ok, was_sk, sz, er, saved_p = await self._execute_item(q_item, sid, multi_bar)
                             return ok, was_sk, sz, er, q_item.url, saved_p
                         except asyncio.CancelledError:
-                            await run_blocking(self.queue_manager.mark_status, q_item.id, TaskStatus.QUEUED,
-                                               error='Interrupted; ready to resume')
+                            stopped = q_item.id in self._stop_items
+                            self._stop_items.discard(q_item.id)
+                            if stopped:
+                                await run_blocking(self.queue_manager.mark_status, q_item.id,
+                                                   TaskStatus.FAILED,
+                                                   error='Stopped by user; retry to resume')
+                            else:
+                                await run_blocking(self.queue_manager.mark_status, q_item.id,
+                                                   TaskStatus.QUEUED,
+                                                   error='Interrupted; ready to resume')
+                            try:
+                                multi_bar.finish_slot(sid, "Stopped", status_type="skipped")
+                            except Exception:
+                                logger.debug("Could not close cancelled slot %s", sid,
+                                             exc_info=True)
                             raise
                         except Exception as exc:
                             await run_blocking(self.queue_manager.mark_status, q_item.id, TaskStatus.FAILED,
                                                error=str(exc))
                             return False, False, 0, str(exc), q_item.url, None
                         finally:
+                            self._task_handles.pop(q_item.id, None)
                             active_engine_counts[eng] = max(0, active_engine_counts.get(eng, 1) - 1)
                             if dom:
                                 active_domain_counts[dom] = max(0, active_domain_counts.get(dom, 1) - 1)
@@ -405,18 +445,30 @@ class QueueDispatcher:
                     # Hand ownership to the task before any further await so a
                     # cancellation can never leave a claimed item orphaned.
                     t = asyncio.create_task(_task_wrapper())
+                    self._task_handles[item.id] = t
                     active_tasks.add(t)
                     pending_claim = None
                     await self._sync_pending_display(multi_bar)
 
                 if not active_tasks:
+                    if self._paused:
+                        # Pause keeps the batch alive while items remain.
+                        if await run_blocking(self.queue_manager.count_remaining) <= 0:
+                            break
+                        await asyncio.sleep(0.2)
+                        continue
                     # No running tasks and no eligible items in queue
                     break
 
-                # Wait for at least one worker to finish
-                done, active_tasks = await asyncio.wait(active_tasks, return_when=asyncio.FIRST_COMPLETED)
+                # Wait for at least one worker to finish (short slices while paused)
+                done, active_tasks = await asyncio.wait(
+                    active_tasks, return_when=asyncio.FIRST_COMPLETED,
+                    timeout=0.3 if self._paused else None)
 
                 for finished_task in done:
+                    if finished_task.cancelled():
+                        # A per-item stop: _execute_item already re-queued it.
+                        continue
                     total_processed += 1
                     try:
                         ok, was_skip, b_size, err, item_url, saved_p = finished_task.result()
@@ -602,8 +654,21 @@ class QueueDispatcher:
                             ok, was_sk, sz, er, disp_p = await self._execute_item(q_item, sid, multi_bar)
                             return ok, was_sk, sz, er, q_item.url, disp_p
                         except asyncio.CancelledError:
-                            await run_blocking(self.queue_manager.mark_status, q_item.id, TaskStatus.QUEUED,
-                                               error='Interrupted; ready to resume')
+                            stopped = q_item.id in self._stop_items
+                            self._stop_items.discard(q_item.id)
+                            if stopped:
+                                await run_blocking(self.queue_manager.mark_status, q_item.id,
+                                                   TaskStatus.FAILED,
+                                                   error='Stopped by user; retry to resume')
+                            else:
+                                await run_blocking(self.queue_manager.mark_status, q_item.id,
+                                                   TaskStatus.QUEUED,
+                                                   error='Interrupted; ready to resume')
+                            try:
+                                multi_bar.finish_slot(sid, "Stopped", status_type="skipped")
+                            except Exception:
+                                logger.debug("Could not close cancelled slot %s", sid,
+                                             exc_info=True)
                             raise
                         except Exception as exc:
                             await run_blocking(self.queue_manager.mark_status, q_item.id, TaskStatus.FAILED,

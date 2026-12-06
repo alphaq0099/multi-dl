@@ -412,12 +412,12 @@ class MultiDlTui(App[None]):
             area = LinkInput(soft_wrap=True, id="link-input")
             area.border_title = "Paste links"
             yield area
+            yield Static("", id="add-preview", classes="hint")
+            yield Static("", id="last-used", classes="hint")
             with Horizontal(classes="actions"):
                 yield Button("Filter", id="btn-advanced", tooltip="Filter options for these links")
                 yield Button("Jump Queue", id="btn-start-now", tooltip="Queue at the front and start")
                 yield Button("Add To Queue", id="btn-add", variant="primary", tooltip="Queue without starting")
-            yield Static("", id="add-preview", classes="hint")
-            yield Static("", id="last-used", classes="hint")
 
     def _compose_queue(self) -> ComposeResult:
         with Vertical(classes="pane"):

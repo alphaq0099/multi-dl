@@ -27,26 +27,41 @@ Screen {
 #diagnostics { height: 1; color: #8b8799; }
 
 #tabbar {
-    height: 3;
+    height: 5;
     padding: 0 1;
     border: round #3a2f52;
     background: transparent;
 }
 #tabs {
     width: 1fr;
-    height: 1;
+    height: 3;
     border: none;
     background: transparent;
 }
+Underline { display: none; }
 Tab {
-    height: 1;
+    height: 3;
+    min-width: 8;
+    margin-right: 1;
     padding: 0 2;
+    content-align: center middle;
     background: transparent;
     color: #a7a2b5;
+    background-tint: transparent;
+}
+Tab:hover {
+    background: #241f33;
+    color: #e6ddff;
+    text-style: bold;
 }
 Tab.-active {
     background: #2a2340;
-    color: #e6ddff;
+    color: #efe9ff;
+    text-style: bold;
+}
+Tabs:focus Tab.-active {
+    background: #2a2340;
+    color: #efe9ff;
     text-style: bold;
 }
 #quit-hint {
@@ -79,7 +94,8 @@ Tab.-active {
 .actions Button { margin-left: 1; }
 
 #link-input {
-    height: 5;
+    height: 1fr;
+    min-height: 5;
     margin: 0;
     border: round #7a5cf0;
     background: transparent;

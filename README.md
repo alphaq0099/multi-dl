@@ -132,7 +132,27 @@ python multi-dl-gui.py
 
 ---
 
-### 3. Interactive Shell (`multi-dl`)
+### 3. Terminal UI (`multi-dl tui`)
+
+The tabbed Textual UI: **Add Links · Queue · Downloads · Failed · Archive · Logs · Settings**. Paste links, press Add — they are queued and a background runner drains them, so the input never blocks and you can keep adding while downloads run.
+
+```bash
+python multi-dl.py tui
+```
+
+| Key | Action |
+| :-- | :-- |
+| `Ctrl+1` … `Ctrl+6` | Switch tabs |
+| `a` | Focus the Add Links input |
+| `s` | Stop the active batch (interrupted items are re-queued) |
+| `r` | Retry failed items |
+| `Ctrl+W` | Toggle clipboard watch (off by default) |
+| `Ctrl+P` | Command palette |
+| `Ctrl+Q` | Quit (queue survives) |
+
+Active downloads are shown as cards (engine, site, title, progress, speed, ETA, size); Queue/Failed/Archive are tables with a selected-item detail line. The status bar (active/queued/failed/speed/state) and the Watch toggle are visible on every tab.
+
+### 4. Interactive Shell (`multi-dl`)
 Start an interactive command center by running MULTI_DOWNLOADER with no URL arguments:
 ```powershell
 python multi-dl.py
@@ -150,7 +170,7 @@ Inside the interactive prompt, you can paste links or execute natural commands:
 
 ---
 
-### 4. Real-Time Clipboard Auto-Watcher
+### 5. Real-Time Clipboard Auto-Watcher
 Monitor your system clipboard in the background. Simply copy any supported link in your browser or chat app, and MULTI_DOWNLOADER automatically picks it up, verifies it, and downloads it:
 ```bash
 python multi-dl.py watch
@@ -158,7 +178,7 @@ python multi-dl.py watch
 
 ---
 
-### 5. Batch Downloads from a Text File
+### 6. Batch Downloads from a Text File
 Create a text file (e.g. `links.txt`) with one URL per line:
 ```text
 https://www.youtube.com/watch?v=...
@@ -172,7 +192,7 @@ python multi-dl.py links.txt -c 4
 
 ---
 
-### 6. Queue Management (Download Later)
+### 7. Queue Management (Download Later)
 Organize downloads into a persistent queue (`data/queue.json`) to execute when you are ready:
 ```bash
 # Add links to the queue with priority

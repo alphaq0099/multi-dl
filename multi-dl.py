@@ -1260,6 +1260,17 @@ def launch_desktop_gui(spawn_process: bool = False) -> None:
             subprocess.run([python_bin, str(gui_script)])
 
 
+def launch_tui() -> None:
+    """Launches the Textual terminal UI (optional dependency: textual)."""
+    try:
+        from tui.app import run_tui
+    except ImportError as exc:
+        print(f"{Style.tag('❌', 'TUI', Style.RED)} Textual is required for the TUI: "
+              f"pip install textual ({exc})")
+        return
+    run_tui()
+
+
 def main():
     from dotenv import load_dotenv
     load_dotenv(PROJECT_ROOT / ".env")
@@ -1335,8 +1346,13 @@ def main():
         launch_desktop_gui(spawn_process=False)
         return
 
+    # Fast-path for the terminal UI: multi-dl tui / terminal / --tui
+    if raw_args and raw_args[0] in ("tui", "terminal", "--tui"):
+        launch_tui()
+        return
+
     # Subcommands list
-    subcommands = {"archive", "route", "queue", "config", "update", "auth", "login", "download", "interactive", "watch", "retry", "proxy", "gui", "ui"}
+    subcommands = {"archive", "route", "queue", "config", "update", "auth", "login", "download", "interactive", "watch", "retry", "proxy", "gui", "ui", "tui", "terminal"}
 
     # Direct URL or batch execution mode: e.g. python multi-dl.py urls.txt / python multi-dl.py https://... [-c 3]
     if raw_args and raw_args[0] not in subcommands and not raw_args[0].startswith("-h") and not raw_args[0] == "--help":
@@ -1473,6 +1489,8 @@ def main():
     # 'gui' command
     subparsers.add_parser("gui", help="Launch MULTI_DOWNLOADER Modern Desktop GUI application")
     subparsers.add_parser("ui", help="Alias for 'gui'")
+    subparsers.add_parser("tui", help="Launch the MULTI_DOWNLOADER terminal UI")
+    subparsers.add_parser("terminal", help="Alias for 'tui'")
 
     # 'auth' / 'login' command
     auth_parser = subparsers.add_parser("auth", help="Configure engine authentication (telegram, terabox, gallery-dl, all)")
@@ -1664,6 +1682,9 @@ def main():
         return
     elif args.command in ("gui", "ui"):
         launch_desktop_gui(spawn_process=False)
+        return
+    elif args.command in ("tui", "terminal"):
+        launch_tui()
         return
     elif args.command == "config":
         config = ConfigManager()

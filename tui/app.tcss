@@ -1,0 +1,176 @@
+Screen {
+    background: $background;
+    color: $foreground;
+    scrollbar-color: #3a3a48;
+    scrollbar-background: #101014;
+    scrollbar-color-hover: #5a5a6e;
+    scrollbar-color-active: $primary;
+    scrollbar-background-active: #1b1b22;
+}
+
+#topbar {
+    height: auto;
+    padding: 1 2 1 2;
+    background: $background;
+    border-bottom: solid #2a2a35;
+}
+#wordmark { height: 1; }
+#diagnostics { height: 1; }
+
+TabbedContent { height: 1fr; }
+TabbedContent Tabs {
+    background: $background;
+    height: 2;
+    border-bottom: solid #2a2a35;
+}
+TabbedContent Tab {
+    background: $background;
+    color: #8b8b99;
+    padding: 0 2;
+    border: none;
+}
+TabbedContent Tab.-active {
+    color: $accent;
+    background: $panel;
+    text-style: bold;
+}
+ContentSwitcher { padding: 0; }
+
+VerticalScroll {
+    scrollbar-color: #3a3a48;
+    scrollbar-background: #101014;
+    scrollbar-color-hover: #5a5a6e;
+    scrollbar-color-active: $primary;
+}
+
+.pane { padding: 1 2; }
+.page-title {
+    height: 1;
+    text-style: bold;
+    color: #e9e9f0;
+    margin-bottom: 1;
+}
+.hint { height: auto; color: #8b8b99; }
+.detail {
+    height: auto;
+    color: #8b8b99;
+    padding: 1 1 0 1;
+    border-top: solid #2a2a35;
+}
+.actions { height: auto; margin-top: 1; }
+.actions Button { margin-right: 1; }
+
+#link-input {
+    height: 6;
+    margin: 1 0 1 0;
+    border: round #34343f;
+    background: #1b1b22;
+    padding: 0 1;
+}
+#link-input:focus { border: round $primary; }
+
+Button {
+    height: 1;
+    min-width: 0;
+    padding: 0 2;
+    border: none;
+    background: #23232c;
+    color: #d7d7e0;
+}
+Button:hover { background: #2c2c38; }
+Button.-primary {
+    background: $primary;
+    color: #141418;
+    text-style: bold;
+}
+Button.-primary:hover { background: #b9a3fb; }
+
+#btn-watch {
+    height: 1;
+    min-width: 14;
+    border: none;
+    background: $panel;
+    color: $primary;
+}
+#btn-watch.on { color: $success; }
+
+DataTable {
+    height: 1fr;
+    background: transparent;
+    border: none;
+}
+DataTable > .datatable--header {
+    color: #8b8b99;
+    text-style: bold;
+}
+DataTable > .datatable--cursor {
+    background: #2a2440;
+    color: #f0edff;
+}
+DataTable > .datatable--hover { background: #1d1d26; }
+
+.download-card {
+    height: auto;
+    margin-bottom: 1;
+    padding: 1 1 0 1;
+    background: #1b1b22;
+    border-left: thick $primary;
+}
+.dl-title { height: 1; }
+.dl-metrics { height: 1; width: 1fr; }
+.dl-bar { width: 1fr; min-width: 20; margin-right: 1; background: #262630; }
+.dl-pct { width: 8; margin-left: 1; content-align: right middle; text-style: bold; }
+.dl-speed { width: 12; margin-left: 1; content-align: right middle; color: #8b8b99; }
+.dl-eta { width: 11; margin-left: 1; content-align: right middle; color: #8b8b99; }
+.dl-size { width: 23; margin-left: 1; content-align: right middle; color: #8b8b99; }
+.dl-status { height: 1; color: #8b8b99; }
+
+#bottom {
+    dock: bottom;
+    height: 2;
+    background: #101014;
+}
+#statusbar {
+    height: 1;
+    padding: 0 2;
+    background: #16161c;
+}
+#status-left { width: 1fr; content-align: left middle; }
+#keybar {
+    height: 1;
+    padding: 0 2;
+    background: #0c0c10;
+}
+
+.settings-group { height: auto; margin-bottom: 1; }
+.group-title {
+    color: $primary;
+    text-style: bold;
+    height: 1;
+    margin-top: 1;
+}
+.settings-row { height: auto; }
+.settings-row Label { width: 26; padding-top: 1; color: #b9b9c4; }
+.settings-row Input { width: 1fr; }
+.settings-row Checkbox { width: auto; height: 1; margin-top: 1; padding: 0; }
+
+AdvancedOptions { align: center middle; }
+#adv-box {
+    width: 64;
+    height: auto;
+    padding: 1 2;
+    background: $surface;
+    border: round $primary;
+}
+.modal-title {
+    text-style: bold;
+    color: #f0edff;
+    height: 1;
+    margin-bottom: 1;
+}
+#adv-box Checkbox { height: 1; }
+.adv-row { height: 3; margin-top: 1; }
+.adv-row Label { width: 18; padding-top: 1; }
+.adv-row Input { width: 1fr; }
+
+ProgressBar { height: 1; }

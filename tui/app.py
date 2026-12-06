@@ -1,0 +1,846 @@
+"""MULTI_DOWNLOADER terminal UI (Textual).
+
+Design language: dark, low-contrast surfaces, one purple accent, floating labels,
+borderless tables, coloured key hints. Layout follows the project wireframes:
+Add Links · Queue · Downloads · Failed · Archive · Settings.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import shutil
+from collections import deque
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+from urllib.parse import urlparse
+
+from rich.markup import escape
+from rich.text import Text
+from textual.app import App, ComposeResult
+from textual.containers import Container, Horizontal, Vertical, VerticalScroll
+from textual.screen import ModalScreen
+from textual.theme import Theme
+from textual.widgets import (
+    Button,
+    Checkbox,
+    DataTable,
+    Input,
+    Label,
+    ProgressBar,
+    RichLog,
+    Static,
+    TabbedContent,
+    TabPane,
+    TextArea,
+)
+
+from core.archive import ArchiveManager
+from core.clipboard import ClipboardWatcher, ClipboardWatcherController, extract_urls
+from core.config import ConfigManager
+from core.dispatcher import QueueDispatcher
+from core.files import safe_name
+from core.formatting import format_bytes
+from core.gui_tracker import GuiDownloadSlot, GuiMultiBarTracker
+from core.models import QueueItem, TaskStatus
+from core.queue_manager import QueueManager
+from core.router import URLRouter
+from core.url_guard import check_url
+from core.url_unwrap import unwrap_media_url
+from core.workers import run_blocking
+
+TUI_THEME = Theme(
+    name="multi",
+    primary="#a78bfa",
+    secondary="#8b5cf6",
+    accent="#c4b5fd",
+    success="#34d399",
+    warning="#fbbf24",
+    error="#f87171",
+    foreground="#d7d7e0",
+    background="#141418",
+    surface="#1b1b22",
+    panel="#1d1a2b",
+)
+
+MUTED = "#8b8b99"
+DIM = "#6f6f7d"
+
+
+class QueueLogHandler(logging.Handler):
+    """Collects log records for the Logs tab (thread-safe enough for CPython)."""
+
+    def __init__(self, maxlen: int = 500) -> None:
+        super().__init__()
+        self.records: deque[tuple[int, str]] = deque(maxlen=maxlen)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            message = self.format(record)
+        except Exception:
+            message = record.getMessage()
+        self.records.append((record.levelno, message))
+
+
+class AdvancedOptions(ModalScreen[Optional[Dict[str, Any]]]):
+    """Per-task options for the next add."""
+
+    BINDINGS = [("escape", "cancel", "Cancel")]
+
+    def compose(self) -> ComposeResult:
+        with Container(id="adv-box"):
+            yield Static("Advanced options", classes="modal-title")
+            yield Checkbox("Audio only", id="opt-audio", compact=True)
+            yield Checkbox("Video only", id="opt-video", compact=True)
+            yield Checkbox("Images only", id="opt-images", compact=True)
+            yield Checkbox("Force re-download", id="opt-force", compact=True)
+            yield Checkbox("Skip archive (no-archive)", id="opt-no-archive", compact=True)
+            with Horizontal(classes="adv-row"):
+                yield Label("Max resolution")
+                yield Input(placeholder="best / 1080p / 720p", id="opt-resolution")
+            with Horizontal(classes="actions"):
+                yield Button("Cancel", id="adv-cancel")
+                yield Button("Apply", id="adv-save", variant="primary")
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "adv-cancel":
+            self.dismiss(None)
+            return
+        if event.button.id != "adv-save":
+            return
+        options: Dict[str, Any] = {}
+        if self.query_one("#opt-audio", Checkbox).value:
+            options["extract_audio"] = True
+            options["audio_only"] = True
+        if self.query_one("#opt-video", Checkbox).value:
+            options["video_only"] = True
+        if self.query_one("#opt-images", Checkbox).value:
+            options["images_only"] = True
+        if self.query_one("#opt-force", Checkbox).value:
+            options["force"] = True
+        if self.query_one("#opt-no-archive", Checkbox).value:
+            options["no_archive"] = True
+        resolution = self.query_one("#opt-resolution", Input).value.strip()
+        if resolution:
+            options["resolution"] = resolution
+        self.dismiss(options)
+
+
+class DownloadCard(Container):
+    """One active download: title, aligned metrics, optional status line."""
+
+    def __init__(self, slot: GuiDownloadSlot) -> None:
+        super().__init__(classes="download-card")
+        self.slot_id = slot.slot_id
+
+    def compose(self) -> ComposeResult:
+        sid = self.slot_id
+        yield Static("", id=f"dl-title-{sid}", classes="dl-title")
+        with Horizontal(classes="dl-metrics"):
+            yield ProgressBar(total=100.0, show_eta=False, show_percentage=False,
+                              id=f"dl-bar-{sid}", classes="dl-bar")
+            yield Static("", id=f"dl-pct-{sid}", classes="dl-pct")
+            yield Static("", id=f"dl-speed-{sid}", classes="dl-speed")
+            yield Static("", id=f"dl-eta-{sid}", classes="dl-eta")
+            yield Static("", id=f"dl-size-{sid}", classes="dl-size")
+        yield Static("", id=f"dl-status-{sid}", classes="dl-status")
+
+    def update_from(self, slot: GuiDownloadSlot) -> None:
+        sid = self.slot_id
+        host = (urlparse(slot.url).hostname or "").lower()
+        title = slot.file_name or (slot.title if slot.title != slot.url else None) or slot.url
+        count = ""
+        if slot.total_files:
+            count = f"  [dim]{slot.file_index or 0}/{slot.total_files}[/]"
+        self.query_one(f"#dl-title-{sid}", Static).update(
+            f"[bold]{escape(slot.backend or 'auto')}[/]  [dim]{escape(host)}[/]  "
+            f"{escape(title)}{count}"
+        )
+        percent = slot.percent
+        self.query_one(f"#dl-bar-{sid}", ProgressBar).progress = percent or 0.0
+        self.query_one(f"#dl-pct-{sid}", Static).update(
+            f"{percent:5.1f}%" if percent is not None else "  --%")
+        self.query_one(f"#dl-speed-{sid}", Static).update(
+            f"{format_bytes(int(slot.speed_bytes_sec))}/s" if slot.speed_bytes_sec else "--/s")
+        eta = slot.eta_seconds
+        if eta and eta > 0:
+            minutes, seconds = divmod(int(eta), 60)
+            eta_text = f"{minutes:02d}:{seconds:02d}"
+        else:
+            eta_text = "--:--"
+        self.query_one(f"#dl-eta-{sid}", Static).update(f"ETA {eta_text}")
+        total = slot.total_bytes
+        size = f"{format_bytes(slot.downloaded_bytes)} / " + (
+            format_bytes(total) if total else "??")
+        self.query_one(f"#dl-size-{sid}", Static).update(size)
+        status = ""
+        if slot.error_message:
+            status = f"[red]{escape(slot.error_message)}[/]"
+        elif slot.phase and slot.phase != "downloading":
+            status = f"[dim]{escape(slot.phase)}[/]"
+            if slot.status_message:
+                status += f"  [dim]{escape(slot.status_message)}[/]"
+        self.query_one(f"#dl-status-{sid}", Static).update(status)
+
+
+def _gradient(text: str, start: tuple[int, int, int], end: tuple[int, int, int]) -> Text:
+    out = Text()
+    total = max(1, len(text) - 1)
+    for index, char in enumerate(text):
+        mix = index / total
+        rgb = tuple(round(start[i] + (end[i] - start[i]) * mix) for i in range(3))
+        out.append(char, style=f"bold #{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x}")
+    return out
+
+
+class MultiDlTui(App[None]):
+    TITLE = "MULTI_DOWNLOADER"
+    CSS_PATH = "app.tcss"
+    ENABLE_COMMAND_PALETTE = True
+
+    BINDINGS = [
+        ("ctrl+1", "activate('tab-add')", "Add"),
+        ("ctrl+2", "activate('tab-queue')", "Queue"),
+        ("ctrl+3", "activate('tab-downloads')", "Downloads"),
+        ("ctrl+4", "activate('tab-failed')", "Failed"),
+        ("ctrl+5", "activate('tab-archive')", "Archive"),
+        ("ctrl+6", "activate('tab-settings')", "Settings"),
+        ("a", "focus_input", "Add link"),
+        ("s", "stop_batch", "Stop"),
+        ("r", "retry_failed", "Retry"),
+        ("ctrl+w", "toggle_watch", "Watch"),
+        ("ctrl+q", "quit", "Quit"),
+    ]
+
+    def __init__(
+        self,
+        config: Optional[ConfigManager] = None,
+        queue_manager: Optional[QueueManager] = None,
+        archive: Optional[ArchiveManager] = None,
+        router: Optional[URLRouter] = None,
+        dispatcher: Optional[QueueDispatcher] = None,
+        *,
+        run_dispatcher: bool = True,
+    ) -> None:
+        super().__init__()
+        self.register_theme(TUI_THEME)
+        self.theme = TUI_THEME.name
+        self.config = config or ConfigManager()
+        self.queue = queue_manager or QueueManager()
+        self.archive = archive or ArchiveManager(self.config.archive_db_path)
+        self.router = router or URLRouter.create_default(config=self.config)
+        self.dispatcher = dispatcher or QueueDispatcher(
+            config=self.config, queue_manager=self.queue,
+            archive=self.archive, router=self.router)
+        self.tracker = GuiMultiBarTracker()
+        self.run_dispatcher = run_dispatcher
+
+        self._runner: Optional[asyncio.Task] = None
+        self._auto_run = False
+        self._runner_state = "Idle"
+        self._tick_busy = False
+        self._task_options: Dict[str, Any] = {}
+        self._cards: Dict[int, DownloadCard] = {}
+        self._queue_signature: List[tuple] = []
+        self._failed_signature: List[tuple] = []
+        self._watch: Optional[ClipboardWatcherController] = None
+        self._watch_on = False
+        self._log_handler = QueueLogHandler()
+        self._log_handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+        self._log_cursor = 0
+
+    # ------------------------------------------------------------- layout
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="topbar"):
+            yield Static(self._wordmark(), id="wordmark")
+            yield Static(self._diagnostics(), id="diagnostics")
+        with TabbedContent(initial="tab-add"):
+            with TabPane("Add Links", id="tab-add"):
+                yield from self._compose_add()
+            with TabPane("Queue", id="tab-queue"):
+                yield from self._compose_queue()
+            with TabPane("Downloads", id="tab-downloads"):
+                yield from self._compose_downloads()
+            with TabPane("Failed", id="tab-failed"):
+                yield from self._compose_failed()
+            with TabPane("Archive", id="tab-archive"):
+                yield from self._compose_archive()
+            with TabPane("Logs", id="tab-logs"):
+                yield RichLog(id="logs", markup=True, highlight=False)
+            with TabPane("Settings", id="tab-settings"):
+                yield from self._compose_settings()
+        with Vertical(id="bottom"):
+            with Horizontal(id="statusbar"):
+                yield Static("", id="status-left")
+                yield Button("Watch: off", id="btn-watch")
+            yield Static(self._keybar(), id="keybar")
+
+    def _wordmark(self) -> Text:
+        mark = Text()
+        mark.append("⚡ ", style=f"bold {TUI_THEME.accent}")
+        mark.append_text(_gradient("MULTI_DOWNLOADER", (196, 181, 253), (109, 40, 217)))
+        mark.append(f"   v{self.config.get('version', '')}", style=f"dim {MUTED}")
+        return mark
+
+    def _diagnostics(self) -> Text:
+        ffmpeg = "ok" if shutil.which("ffmpeg") else "missing"
+        engines = len(getattr(self.router, "backends", {}))
+        po = "auto" if self.config.get("yt_dlp", "auto_start_po_provider", True) else "off"
+        download_dir = self.config.get("general", "download_dir", "downloads")
+        return Text(
+            f"FFmpeg: {ffmpeg}   ·   Engines: {engines}   ·   "
+            f"PO token: {po}   ·   dir: {download_dir}",
+            style=MUTED,
+        )
+
+    def _compose_add(self) -> ComposeResult:
+        with Vertical(classes="pane"):
+            yield Static("Add links", classes="page-title")
+            yield Static("Paste links (one per line) — they are queued and start automatically.",
+                         classes="hint")
+            area = TextArea(soft_wrap=True, id="link-input")
+            area.border_title = "Paste links"
+            yield area
+            yield Static("", id="add-preview", classes="hint")
+            with Horizontal(classes="actions"):
+                yield Button("Advanced options…", id="btn-advanced")
+                yield Button("Start now", id="btn-start-now")
+                yield Button("Add to queue", id="btn-add", variant="primary")
+            yield Static("", id="last-used", classes="hint")
+
+    def _compose_queue(self) -> ComposeResult:
+        with Vertical(classes="pane"):
+            yield Static("Queue", classes="page-title")
+            table = DataTable(id="queue-table", cursor_type="row", zebra_stripes=False)
+            table.add_columns("#", "Engine", "Link", "Status", "Destination")
+            yield table
+            yield Static("Selected: —", id="queue-detail", classes="detail")
+            with Horizontal(classes="actions"):
+                yield Button("Start queue", id="btn-queue-start", variant="primary")
+                yield Button("Remove", id="btn-queue-remove")
+                yield Button("Retry failed", id="btn-queue-retry")
+                yield Button("Clear finished", id="btn-queue-clear")
+
+    def _compose_downloads(self) -> ComposeResult:
+        with Vertical(classes="pane"):
+            yield Static("Downloads", classes="page-title")
+            yield VerticalScroll(id="active-list")
+            yield Static("No active downloads.", id="downloads-empty", classes="hint")
+
+    def _compose_failed(self) -> ComposeResult:
+        with Vertical(classes="pane"):
+            yield Static("Failed", classes="page-title")
+            table = DataTable(id="failed-table", cursor_type="row", zebra_stripes=False)
+            table.add_columns("#", "Engine", "Link", "Error")
+            yield table
+            with Horizontal(classes="actions"):
+                yield Button("Retry selected", id="btn-failed-retry", variant="primary")
+                yield Button("Retry all", id="btn-failed-retry-all")
+                yield Button("Clear failed", id="btn-failed-clear")
+
+    def _compose_archive(self) -> ComposeResult:
+        with Vertical(classes="pane"):
+            yield Static("Archive", classes="page-title")
+            yield Input(placeholder="Search file names or URLs…", id="archive-search")
+            table = DataTable(id="archive-table", cursor_type="row", zebra_stripes=False)
+            table.add_columns("File", "Engine", "Site", "Size", "Downloaded")
+            yield table
+            with Horizontal(classes="actions"):
+                yield Button("Refresh", id="btn-archive-refresh")
+
+    def _compose_settings(self) -> ComposeResult:
+        with VerticalScroll(classes="pane"):
+            yield Static("Settings", classes="page-title")
+            with Vertical(classes="settings-group"):
+                yield Static("General", classes="group-title")
+                with Horizontal(classes="settings-row"):
+                    yield Label("Download directory")
+                    yield Input(value=str(self.config.download_dir), id="set-download-dir")
+                with Horizontal(classes="settings-row"):
+                    yield Label("Concurrent downloads")
+                    yield Input(value=str(self.config.get("general", "concurrent_downloads", 3)),
+                                id="set-concurrency")
+                with Horizontal(classes="settings-row"):
+                    yield Label("Min free space (MB)")
+                    yield Input(value=str(self.config.get("general", "min_free_space_mb", 500)),
+                                id="set-min-free")
+            with Vertical(classes="settings-group"):
+                yield Static("Network", classes="group-title")
+                with Horizontal(classes="settings-row"):
+                    yield Label("Proxy")
+                    yield Input(value="••••••••", password=True, id="set-proxy")
+                with Horizontal(classes="settings-row"):
+                    yield Label("Allow private hosts")
+                    yield Checkbox(value=bool(self.config.get("network", "allow_private_hosts", False)),
+                                   id="set-private", compact=True)
+            with Vertical(classes="settings-group"):
+                yield Static("Notifications", classes="group-title")
+                with Horizontal(classes="settings-row"):
+                    yield Label("Completion chime")
+                    yield Checkbox(value=bool(self.config.notifications_enabled),
+                                   id="set-notify", compact=True)
+            with Horizontal(classes="actions"):
+                yield Button("Save", id="btn-save", variant="primary")
+                yield Button("Open auth wizard (CLI)", id="btn-auth")
+            yield Static("Secrets stay masked; auth/API keys are managed by the CLI wizard.",
+                         classes="hint")
+
+    def _keybar(self) -> Text:
+        keys = [
+            ("^1–^6", "Tabs"), ("a", "Add"), ("s", "Stop"), ("r", "Retry"),
+            ("^w", "Watch"), ("^p", "Commands"), ("^q", "Quit"),
+        ]
+        bar = Text()
+        for index, (key, label) in enumerate(keys):
+            if index:
+                bar.append("   ")
+            bar.append(key, style=f"bold {TUI_THEME.accent}")
+            bar.append(f" {label}", style=MUTED)
+        return bar
+
+    # ------------------------------------------------------------- lifecycle
+
+    async def on_mount(self) -> None:
+        root = logging.getLogger()
+        root.addHandler(self._log_handler)
+        if root.level > logging.INFO:
+            root.setLevel(logging.INFO)
+        self.query_one("#link-input", TextArea).border_title = "Paste links"
+        self.query_one("#link-input", TextArea).focus()
+        self.set_interval(0.5, self._tick)
+        await self._refresh_downloads()
+        await self._refresh_queue()
+        await self._refresh_failed()
+        await self._refresh_status()
+        self._update_watch_button()
+
+    async def on_unmount(self) -> None:
+        logging.getLogger().removeHandler(self._log_handler)
+        if self._watch is not None:
+            await self._watch.shutdown()
+
+    # ------------------------------------------------------------- data
+
+    def _allow_private(self) -> bool:
+        return bool(self.config.get("network", "allow_private_hosts", False))
+
+    def _destination(self, item: QueueItem) -> str:
+        target = Path(str(self.config.get("general", "download_dir", "downloads")))
+        if self.config.get("general", "organize_by_backend", True):
+            target = target / safe_name(item.backend or "misc")
+        if (self.config.get("general", "organize_by_site", True)
+                and item.backend != "gallery-dl"):
+            host = URLRouter.get_host_identifier(item.url, item.backend or "")
+            target = target / safe_name(host)
+        return str(target)
+
+    async def _tick(self) -> None:
+        if self._tick_busy:
+            return
+        self._tick_busy = True
+        try:
+            if self._runner is not None and self._runner.done():
+                self._runner = None
+                self._runner_state = "Idle"
+            if (self._auto_run and self._runner is None
+                    and await run_blocking(self.queue.count_remaining) > 0):
+                await self._ensure_runner()
+            await self._refresh_status()
+            await self._refresh_queue()
+            await self._refresh_failed()
+            await self._refresh_downloads()
+            self._drain_logs()
+        finally:
+            self._tick_busy = False
+
+    async def _refresh_status(self) -> None:
+        stats = await run_blocking(self.queue.stats)
+        slots, _history = self.tracker.snapshot()
+        speed = sum(s.speed_bytes_sec or 0 for s in slots.values() if s.status == "active")
+        active = sum(1 for s in slots.values() if s.status == "active")
+        by_status = stats.get("by_status", {})
+        queued = by_status.get(TaskStatus.QUEUED.value, 0) + by_status.get(TaskStatus.PENDING.value, 0)
+        failed = by_status.get(TaskStatus.FAILED.value, 0)
+        text = Text()
+        text.append(str(active), style=f"bold {TUI_THEME.accent}")
+        text.append(" active  ·  ", style=MUTED)
+        text.append(str(queued), style=f"bold {TUI_THEME.accent}")
+        text.append(" queued  ·  ", style=MUTED)
+        text.append(str(failed), style=f"bold {TUI_THEME.error}")
+        text.append(" failed  ·  ", style=MUTED)
+        text.append(f"{format_bytes(int(speed))}/s", style=f"bold {TUI_THEME.success}")
+        text.append(f"  ·  {self._runner_state}", style=MUTED)
+        self.query_one("#status-left", Static).update(text)
+
+    async def _refresh_queue(self) -> None:
+        items = await run_blocking(self.queue.list_all)
+        pending = [i for i in items if i.status in (TaskStatus.QUEUED, TaskStatus.PENDING)]
+        signature = [(i.id, i.status.value, i.url) for i in pending]
+        if signature != self._queue_signature:
+            self._queue_signature = signature
+            table = self.query_one("#queue-table", DataTable)
+            table.clear()
+            for index, item in enumerate(pending, start=1):
+                table.add_row(
+                    str(index),
+                    Text(item.backend or "auto", style=TUI_THEME.accent),
+                    item.url,
+                    Text(item.status.value, style=TUI_THEME.success),
+                    self._destination(item),
+                    key=item.id,
+                )
+        self._update_queue_detail()
+
+    def _update_queue_detail(self) -> None:
+        table = self.query_one("#queue-table", DataTable)
+        detail = self.query_one("#queue-detail", Static)
+        if table.row_count == 0:
+            detail.update("Selected: —")
+            return
+        try:
+            row_key = table.coordinate_to_cell_key(table.cursor_coordinate).row_key
+            item = self.queue.get_item(row_key.value or "")
+        except Exception:
+            item = None
+        if item is None:
+            detail.update("Selected: —")
+            return
+        detail.update(
+            f"Selected: {escape(item.url)}\n"
+            f"[dim]priority {item.priority} · added "
+            f"{item.added_at.strftime('%Y-%m-%d %H:%M')} · "
+            f"destination {escape(self._destination(item))}[/]"
+        )
+
+    async def _refresh_failed(self) -> None:
+        items = await run_blocking(self.queue.list_all, TaskStatus.FAILED)
+        signature = [(i.id, i.error_message or "") for i in items]
+        if signature != self._failed_signature:
+            self._failed_signature = signature
+            table = self.query_one("#failed-table", DataTable)
+            table.clear()
+            for index, item in enumerate(items, start=1):
+                table.add_row(
+                    str(index),
+                    Text(item.backend or "auto", style=TUI_THEME.accent),
+                    item.url,
+                    Text(item.error_message or "unknown error", style=TUI_THEME.error),
+                    key=item.id,
+                )
+
+    async def _refresh_downloads(self) -> None:
+        slots, _history = self.tracker.snapshot()
+        active = {sid: slot for sid, slot in slots.items() if slot.status == "active"}
+        for sid in list(self._cards):
+            if sid not in active:
+                self._cards.pop(sid).remove()
+        for sid, slot in active.items():
+            card = self._cards.get(sid)
+            if card is None:
+                card = DownloadCard(slot)
+                self._cards[sid] = card
+                await self.query_one("#active-list", VerticalScroll).mount(card)
+            card.update_from(slot)
+        self.query_one("#downloads-empty", Static).display = not active
+
+    def _drain_logs(self) -> None:
+        records = list(self._log_handler.records)
+        if len(records) < self._log_cursor:
+            self._log_cursor = 0
+        if len(records) == self._log_cursor:
+            return
+        log = self.query_one("#logs", RichLog) if self.query("#logs") else None
+        if log is None:
+            self._log_cursor = len(records)
+            return
+        for level, message in records[self._log_cursor:]:
+            color = TUI_THEME.error if level >= logging.ERROR else (
+                TUI_THEME.warning if level >= logging.WARNING else MUTED)
+            log.write(f"[{color}]{escape(message)}[/]")
+        self._log_cursor = len(records)
+
+    async def _refresh_archive(self, query: str = "") -> None:
+        if query:
+            entries = await run_blocking(self.archive.search, query)
+        else:
+            entries = await run_blocking(self.archive.list_recent, 100)
+        table = self.query_one("#archive-table", DataTable)
+        table.clear()
+        for entry in entries:
+            size = format_bytes(entry.file_size) if entry.file_size else "—"
+            when = (entry.downloaded_at.strftime("%Y-%m-%d %H:%M")
+                    if hasattr(entry.downloaded_at, "strftime") else str(entry.downloaded_at)[:16])
+            table.add_row(entry.file_name, entry.backend, entry.source_site or "—", size, when)
+
+    # ------------------------------------------------------------- runner
+
+    async def _ensure_runner(self) -> None:
+        if not self.run_dispatcher:
+            return
+        if self._runner is not None and not self._runner.done():
+            return
+        if await run_blocking(self.queue.count_remaining) <= 0:
+            return
+        self._auto_run = True
+        self._runner_state = "Running"
+        self._runner = asyncio.create_task(
+            self.dispatcher.run(quiet=True, tracker=self.tracker))
+
+    async def _ingest(self, urls: List[str], *, start_now: bool) -> List[str]:
+        allowed: List[str] = []
+        blocked: List[str] = []
+        for raw in urls:
+            candidate = unwrap_media_url(str(raw).strip())
+            check = check_url(candidate, allow_private=self._allow_private())
+            if check.ok:
+                allowed.append(candidate)
+            else:
+                blocked.append(check.reason)
+        if blocked:
+            self.notify(f"Blocked {len(blocked)} link(s): {blocked[0]}",
+                        severity="warning", title="URL guard")
+        if not allowed:
+            return []
+        added = await run_blocking(
+            self.queue.add_batch, allowed,
+            priority=10 if start_now else 0,
+            options=dict(self._task_options) or None,
+            allow_private=self._allow_private(),
+        )
+        await self._refresh_queue()
+        await self._refresh_status()
+        if added:
+            await self._ensure_runner()
+            self.notify(f"Queued {len(added)} link(s)"
+                        + (" — starting now" if start_now else ""),
+                        severity="information")
+        return allowed
+
+    def _links_from_input(self) -> List[str]:
+        text = self.query_one("#link-input", TextArea).text
+        return extract_urls(text)
+
+    async def _add_from_input(self, *, start_now: bool) -> None:
+        urls = self._links_from_input()
+        if not urls:
+            self.notify("Paste at least one link first.", severity="warning")
+            return
+        added = await self._ingest(urls, start_now=start_now)
+        if added:
+            self.query_one("#link-input", TextArea).text = ""
+            self.query_one("#add-preview", Static).update(
+                f"{len(added)} link(s) queued"
+                + (f" · options: {', '.join(self._task_options)}" if self._task_options else ""))
+            self.query_one("#last-used", Static).update(self._last_used_text())
+
+    def _last_used_text(self) -> str:
+        if not self._task_options:
+            return "Last used: defaults"
+        return "Last used: " + ", ".join(f"{k}={v}" for k, v in self._task_options.items())
+
+    # ------------------------------------------------------------- events
+
+    def on_text_area_changed(self, event: TextArea.Changed) -> None:
+        if event.text_area.id != "link-input":
+            return
+        urls = extract_urls(event.text_area.text)
+        preview = self.query_one("#add-preview", Static)
+        if not urls:
+            preview.update("")
+            return
+        blocked = 0
+        for url in urls:
+            if not check_url(unwrap_media_url(url), allow_private=self._allow_private()).ok:
+                blocked += 1
+        preview.update(f"{len(urls)} link(s) detected"
+                       + (f" · {blocked} blocked" if blocked else ""))
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        button = event.button.id or ""
+        if button == "btn-add":
+            asyncio.create_task(self._add_from_input(start_now=False))
+        elif button == "btn-start-now":
+            asyncio.create_task(self._add_from_input(start_now=True))
+        elif button == "btn-advanced":
+            self.push_screen(AdvancedOptions(), self._apply_advanced)
+        elif button == "btn-queue-start":
+            self._auto_run = True
+            asyncio.create_task(self._ensure_runner())
+        elif button == "btn-queue-remove":
+            asyncio.create_task(self._remove_selected())
+        elif button == "btn-queue-retry":
+            asyncio.create_task(self._retry_failed())
+        elif button == "btn-queue-clear":
+            asyncio.create_task(self._clear_finished())
+        elif button == "btn-failed-retry":
+            asyncio.create_task(self._retry_selected())
+        elif button == "btn-failed-retry-all":
+            asyncio.create_task(self._retry_failed())
+        elif button == "btn-failed-clear":
+            asyncio.create_task(self._clear_failed())
+        elif button == "btn-archive-refresh":
+            asyncio.create_task(self._refresh_archive(
+                self.query_one("#archive-search", Input).value.strip()))
+        elif button == "btn-save":
+            asyncio.create_task(self._save_settings())
+        elif button == "btn-auth":
+            self.notify("Run `python multi-dl.py auth` in another terminal.", title="CLI wizard")
+        elif button == "btn-watch":
+            asyncio.create_task(self.action_toggle_watch())
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        if event.input.id == "archive-search":
+            asyncio.create_task(self._refresh_archive(event.value.strip()))
+
+    def on_data_table_row_highlighted(self, event: DataTable.RowHighlighted) -> None:
+        if event.data_table.id == "queue-table":
+            self._update_queue_detail()
+
+    def _apply_advanced(self, options: Optional[Dict[str, Any]]) -> None:
+        if options is None:
+            return
+        self._task_options = options
+        self.query_one("#last-used", Static).update(self._last_used_text())
+
+    # ------------------------------------------------------------- actions
+
+    def action_activate(self, tab_id: str) -> None:
+        self.query_one(TabbedContent).active = tab_id
+
+    def action_focus_input(self) -> None:
+        self.action_activate("tab-add")
+        self.query_one("#link-input", TextArea).focus()
+
+    def action_stop_batch(self) -> None:
+        self._auto_run = False
+        if self._runner is not None and not self._runner.done():
+            self._runner_state = "Stopping"
+            self._runner.cancel()
+            self.notify("Stopping… active items will be re-queued.", severity="warning")
+        else:
+            self.notify("Nothing is running.", severity="information")
+
+    def action_toggle_watch(self) -> None:
+        asyncio.create_task(self._toggle_watch())
+
+    async def _toggle_watch(self) -> None:
+        if self._watch is None:
+            self._watch = ClipboardWatcherController(
+                watcher_factory=lambda: ClipboardWatcher(
+                    poll_interval=0.4, play_sound=self.config.notifications_enabled),
+                on_urls=self._on_watch_urls,
+                poll_interval=0.4,
+            )
+        if self._watch_on:
+            await self._watch.stop()
+            self._watch_on = False
+            self.notify("Clipboard watch off")
+        else:
+            if await self._watch.start():
+                self._watch_on = True
+                self.notify("Clipboard watch on — copied links are queued")
+        self._update_watch_button()
+
+    def _update_watch_button(self) -> None:
+        button = self.query_one("#btn-watch", Button)
+        button.label = f"Watch: {'on' if self._watch_on else 'off'}"
+        button.set_class(self._watch_on, "on")
+
+    def _on_watch_urls(self, urls: List[str]) -> None:
+        asyncio.create_task(self._ingest(urls, start_now=False))
+
+    def action_retry_failed(self) -> None:
+        asyncio.create_task(self._retry_failed())
+
+    # ------------------------------------------------------------- queue ops
+
+    def _selected_key(self, table_id: str) -> Optional[str]:
+        table = self.query_one(f"#{table_id}", DataTable)
+        if table.row_count == 0:
+            return None
+        try:
+            key = table.coordinate_to_cell_key(table.cursor_coordinate).row_key
+            return key.value
+        except Exception:
+            return None
+
+    async def _remove_selected(self) -> None:
+        item_id = self._selected_key("queue-table")
+        if not item_id:
+            self.notify("Select a queue item first.", severity="warning")
+            return
+        try:
+            await run_blocking(self.queue.remove, item_id)
+        except Exception as exc:
+            self.notify(str(exc), severity="error")
+            return
+        self._queue_signature = []
+        await self._refresh_queue()
+        await self._refresh_status()
+
+    async def _retry_selected(self) -> None:
+        item_id = self._selected_key("failed-table")
+        if not item_id:
+            self.notify("Select a failed item first.", severity="warning")
+            return
+        await run_blocking(self.queue.mark_status, item_id, TaskStatus.QUEUED,
+                           error=None)
+        self._failed_signature = []
+        self._queue_signature = []
+        self._auto_run = True
+        await self._refresh_failed()
+        await self._refresh_queue()
+        await self._ensure_runner()
+        self.notify("Re-queued 1 item")
+
+    async def _retry_failed(self) -> None:
+        count = await run_blocking(self.queue.retry_failed)
+        self._failed_signature = []
+        self._queue_signature = []
+        self._auto_run = True
+        await self._refresh_failed()
+        await self._refresh_queue()
+        await self._ensure_runner()
+        self.notify(f"Re-queued {count} failed item(s)")
+
+    async def _clear_finished(self) -> None:
+        count = await run_blocking(self.queue.clear, TaskStatus.COMPLETED)
+        await self._refresh_queue()
+        self.notify(f"Cleared {count} finished item(s)")
+
+    async def _clear_failed(self) -> None:
+        count = await run_blocking(self.queue.clear, TaskStatus.FAILED)
+        self._failed_signature = []
+        await self._refresh_failed()
+        self.notify(f"Cleared {count} failed item(s)")
+
+    async def _save_settings(self) -> None:
+        updates = {
+            "general.download_dir": self.query_one("#set-download-dir", Input).value.strip(),
+            "general.concurrent_downloads": int(self.query_one("#set-concurrency", Input).value),
+            "general.min_free_space_mb": int(self.query_one("#set-min-free", Input).value),
+            "network.allow_private_hosts": self.query_one("#set-private", Checkbox).value,
+            "general.notifications": self.query_one("#set-notify", Checkbox).value,
+            "general.play_sound": self.query_one("#set-notify", Checkbox).value,
+        }
+        proxy = self.query_one("#set-proxy", Input).value
+        if proxy and "•" not in proxy:
+            updates["network.proxy"] = proxy
+        try:
+            await run_blocking(self.config.update_many, updates)
+        except Exception as exc:
+            self.notify(str(exc), severity="error")
+            return
+        self.notify("Settings saved")
+
+
+def run_tui() -> None:
+    MultiDlTui().run()
+
+
+if __name__ == "__main__":
+    run_tui()

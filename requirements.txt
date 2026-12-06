@@ -5,6 +5,7 @@ telethon>=1.38.1
 
 # UI / CLI Packages
 flet>=0.28.0,<0.29.0
+textual>=8.2,<9
 pillow>=10.0.0
 python-dotenv>=1.0.0
 requests[socks]>=2.32.0,<3

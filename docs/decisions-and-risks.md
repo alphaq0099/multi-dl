@@ -136,6 +136,28 @@ A real-world report: `reddit.com/media?url=<i.redd.it …>` failed with
 
 Verification: full suite **329 passed, 2 skipped**; ratchet OK.
 
+### Wave 8 (2026-12-06): Textual TUI (real)
+- **`tui/app.py`** implements the tabbed terminal UI and `python multi-dl.py tui`:
+  Add Links · Queue · Downloads · Failed · Archive · Logs · Settings.
+- **Add Links** validates/unwraps links with the shared guard, queues them in the real
+  `QueueManager`, and starts a quiet background `QueueDispatcher` runner with the
+  existing `GuiMultiBarTracker`; the input never blocks. Advanced options modal, Start
+  now (priority), Stop (cancel + requeue), Watch toggle (shared clipboard controller).
+- **Queue** is a real table (`# Engine Link Status Destination`) with selected-item
+  detail, start/remove/retry/clear actions. **Downloads** shows active cards with the
+  agreed fields; **Failed** retries; **Archive** searches SQLite; **Settings** saves
+  non-secret keys; **Logs** mirrors logging through a bounded handler.
+- **Design language** matches the agreed reference: dark low-contrast surfaces, one
+  purple accent, floating labels, borderless tables, left-accent download cards, and a
+  coloured key bar. `support/tui_screenshot.py` regenerates previews from seeded state.
+- **Desktop GUI is now maintenance-only** (feature work stops; it still works).
+- Known limitations (recorded): backend stdout prints can briefly overlay the alternate
+  screen during failover; concurrency changes apply on the next batch; no pause (stop
+  requeues); TUI refresh polls at 0.5 s.
+- Tests: 4 TUI tests (boot/tabs, guard+queue, retry failed, real dispatcher batch).
+
+Verification: full suite **333 passed, 2 skipped**; ratchet OK.
+
 ## 2. Pure structural / DRY cleanups (behavior-preserving)
 
 ### Wave 1 (2026-12-05)
@@ -177,6 +199,8 @@ Remaining after Wave 4:
 | Backend-level failover | Delete (dispatcher is the only live path) vs keep as explicit direct-API feature | Keep behavior, but consolidate three cyberdrop blocks into one helper; dispatcher remains the live owner | done (Wave 4) |
 | CI workflow + formal toolchain | Add `.github/workflows` (pytest/ruff, later TLA+/Lean) | Windows CI added; formal artifacts still optional | done (green on Python 3.10, run 47548865175) |
 | GUI interactive prompts | Disable credential `input()` in GUI/worker contexts | Disabled + actionable setup error | done (Wave 3) |
+| Desktop GUI direction | Keep investing vs freeze | Maintenance-only; TUI is the flagship terminal experience | done (frozen 2026-12-06) |
+| TUI design language | Plain vs styled terminal UI | Dark, low-contrast, purple accent, floating labels, borderless tables, key bar | done (Wave 8) |
 | `domain_limits.max_per_domain` | Schema default 1 vs local `config.json` 3; same-host cyberdrop tasks serialize on the destination lock while holding scheduler slots | Document lock behavior; consider counting lock wait as blocked | open |
 
 ### Deferred from Wave 1 review

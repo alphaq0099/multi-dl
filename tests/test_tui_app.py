@@ -247,10 +247,13 @@ async def test_priority_cell_click_moves_item_top_then_bottom(tmp_path):
 
 
 
-def test_engine_colors_are_distinct_and_stable():
-    engines = ["yt-dlp", "gallery-dl", "anypic-dl", "cyberdrop-dl", "telegram-dl", "terabox-dl"]
-    colors = {engine: _engine_color(engine) for engine in engines}
-    assert len(set(colors.values())) == len(engines)
+def test_engine_colors_match_the_cli_palette():
+    assert _engine_color("yt-dlp") == "#f87171"
+    assert _engine_color("gallery-dl") == "#fbbf24"
+    assert _engine_color("telegram-dl") == "#60a5fa"
+    assert _engine_color("terabox-dl") == "#22d3ee"
+    assert _engine_color("cyberdrop-dl") == "#e879f9"
+    assert _engine_color("anypic-dl") == "#4ade80"
     assert _engine_color("unknown-engine") == _engine_color(None)
 
 
@@ -269,6 +272,9 @@ async def test_download_card_uses_engine_color(tmp_path):
         assert card.styles.border_left[1] == Color.parse(_engine_color("yt-dlp"))
         title = card.query_one(".dl-title", Static)
         assert _engine_color("yt-dlp") in str(title.content)
+        from textual.widgets._progress_bar import Bar
+        bar = card.query_one(Bar)
+        assert "#f87171" in str(bar.get_component_rich_style("bar--bar").color)
 
 
 @pytest.mark.asyncio

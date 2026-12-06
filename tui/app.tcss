@@ -190,6 +190,25 @@ DataTable > .datatable--cursor {
 }
 DataTable > .datatable--hover { background: #1d1d26; }
 
+.download-card.engine-yt-dlp Bar > .bar--bar,
+.download-card.engine-yt-dlp Bar > .bar--complete,
+.download-card.engine-yt-dlp Bar > .bar--indeterminate { color: #f87171; }
+.download-card.engine-gallery-dl Bar > .bar--bar,
+.download-card.engine-gallery-dl Bar > .bar--complete,
+.download-card.engine-gallery-dl Bar > .bar--indeterminate { color: #fbbf24; }
+.download-card.engine-telegram-dl Bar > .bar--bar,
+.download-card.engine-telegram-dl Bar > .bar--complete,
+.download-card.engine-telegram-dl Bar > .bar--indeterminate { color: #60a5fa; }
+.download-card.engine-terabox-dl Bar > .bar--bar,
+.download-card.engine-terabox-dl Bar > .bar--complete,
+.download-card.engine-terabox-dl Bar > .bar--indeterminate { color: #22d3ee; }
+.download-card.engine-cyberdrop-dl Bar > .bar--bar,
+.download-card.engine-cyberdrop-dl Bar > .bar--complete,
+.download-card.engine-cyberdrop-dl Bar > .bar--indeterminate { color: #e879f9; }
+.download-card.engine-anypic-dl Bar > .bar--bar,
+.download-card.engine-anypic-dl Bar > .bar--complete,
+.download-card.engine-anypic-dl Bar > .bar--indeterminate { color: #4ade80; }
+
 .download-card {
     height: auto;
     margin-bottom: 1;

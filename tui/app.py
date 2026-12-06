@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import shutil
 import tempfile
 from collections import deque
@@ -45,6 +46,7 @@ from core.clipboard import ClipboardWatcher, ClipboardWatcherController, extract
 from core.config import ConfigManager
 from core.dispatcher import QueueDispatcher
 from core.files import safe_name
+from core.terminal import Style
 from core.formatting import format_bytes
 from core.gui_tracker import GuiDownloadSlot, GuiMultiBarTracker
 from core.models import QueueItem, TaskStatus
@@ -71,19 +73,9 @@ TUI_THEME = Theme(
 MUTED = "#8b8b99"
 DIM = "#6f6f7d"
 
-ENGINE_COLORS: Dict[str, str] = {
-    "yt-dlp": "#f87171",
-    "gallery-dl": "#34d399",
-    "anypic-dl": "#60a5fa",
-    "cyberdrop-dl": "#c084fc",
-    "telegram-dl": "#38bdf8",
-    "terabox-dl": "#fbbf24",
-}
-
-
 def _engine_color(name: Optional[str]) -> str:
-    """One stable accent per engine, falling back to the theme accent."""
-    return ENGINE_COLORS.get((name or "").lower(), TUI_THEME.accent)
+    """The CLI's engine palette as hex (single source of truth: core.terminal)."""
+    return Style.engine_hex_color(name)
 
 _IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg", ".tiff"}
 _VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".avi", ".mov", ".flv", ".wmv", ".m4v"}
@@ -291,6 +283,11 @@ class DownloadCard(Container):
         sid = self.slot_id
         color = _engine_color(slot.backend)
         self.styles.border_left = ("thick", color)
+        slug = re.sub(r"[^a-z0-9]+", "-", (slot.backend or "auto").lower()).strip("-") or "auto"
+        for existing in list(self.classes):
+            if existing.startswith("engine-"):
+                self.remove_class(existing)
+        self.add_class(f"engine-{slug}")
         host = (urlparse(slot.url).hostname or "").lower()
         title = slot.file_name or (slot.title if slot.title != slot.url else None) or slot.url
         count = ""

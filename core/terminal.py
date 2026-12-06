@@ -177,10 +177,24 @@ class Style:
         "anypic-dl": "\033[92m",     # Anypic Green
     }
 
+    ENGINE_HEX_COLORS = {
+        "yt-dlp": "#f87171",        # YouTube Red
+        "gallery-dl": "#fbbf24",    # Gallery Amber / Yellow
+        "telegram-dl": "#60a5fa",   # Telegram Blue
+        "terabox-dl": "#22d3ee",    # TeraBox Cyan
+        "cyberdrop-dl": "#e879f9",  # Cyberdrop Magenta
+        "anypic-dl": "#4ade80",     # Anypic Green
+    }
+
     @classmethod
     def engine_color(cls, engine_name: str) -> str:
         """Returns the distinct ANSI color code for a download engine."""
         return cls.ENGINE_COLORS.get(engine_name.lower(), cls.CYAN)
+
+    @classmethod
+    def engine_hex_color(cls, engine_name: str) -> str:
+        """The same engine palette as :meth:`engine_color`, as hex for Rich/Textual."""
+        return cls.ENGINE_HEX_COLORS.get((engine_name or "").lower(), "#22d3ee")
 
     @classmethod
     def engine_badge(cls, engine_name: str) -> str:

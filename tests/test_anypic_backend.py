@@ -197,7 +197,7 @@ def test_transfer_hook_fires_from_engine_downloader(tmp_path):
             pass
 
     class _Fetch:
-        def download_file(self, url, dest, referer=None, max_bytes=None, on_progress=None):
+        def download_file(self, url, dest, referer=None, max_bytes=None, on_progress=None, cancel_event=None):
             dest.write_bytes(b"x" * 50)
             if on_progress:
                 on_progress(25)

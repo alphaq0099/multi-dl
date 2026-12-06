@@ -7,6 +7,7 @@ from collections import Counter
 from datetime import datetime, timezone
 import json
 import copy
+import logging
 import os
 from functools import wraps
 from pathlib import Path
@@ -18,6 +19,11 @@ from core.models import QueueItem, TaskStatus
 from core.router import URLRouter
 from core.exceptions import ConfigError
 from core.storage import atomic_json_write, file_lock, process_alive
+from core.url_guard import check_url
+from core.url_unwrap import unwrap_media_url
+from core import settings, status as status_owner
+
+logger = logging.getLogger(__name__)
 
 
 def transaction(method):
@@ -45,14 +51,7 @@ DEFAULT_QUEUE_FILE = PROJECT_ROOT / "data" / "queue.json"
 class QueueManager:
     """Manages ordered download queue with persistence and engine-aware scheduling."""
 
-    DEFAULT_ENGINE_LIMITS = {
-        "telegram-dl": 1,  # Prevent SQLite session file lock collisions
-        "yt-dlp": 2,        # Cap concurrent FFmpeg muxing jobs
-        "gallery-dl": 4,
-        "terabox-dl": 2,
-        "cyberdrop-dl": 2,
-        "anypic-dl": 2,
-    }
+    DEFAULT_ENGINE_LIMITS = dict(settings.ENGINE_LIMITS)
 
     def __init__(self, queue_file: Optional[Path] = None):
         if queue_file is not None:
@@ -71,13 +70,19 @@ class QueueManager:
         backend: Optional[str] = None,
         priority: int = 0,
         options: Optional[Dict[str, Any]] = None,
-    ) -> QueueItem:
-        """Add a single URL to the queue with automatic pre-routing classification."""
-        resolved_backend = backend or URLRouter.detect_backend_name(url)
+        allow_private: bool = False,
+    ) -> Optional[QueueItem]:
+        """Add a single URL, rejecting unsafe schemes/hosts. Returns None if blocked."""
+        clean_url = unwrap_media_url(str(url).strip())
+        check = check_url(clean_url, allow_private=allow_private)
+        if not check.ok:
+            logger.warning("Rejected queue URL %s: %s", clean_url, check.reason)
+            return None
+        resolved_backend = backend or URLRouter.detect_backend_name(clean_url)
         item_id = str(uuid.uuid4())
         item = QueueItem(
             id=item_id,
-            url=url,
+            url=clean_url,
             backend=resolved_backend,
             priority=priority,
             options=copy.deepcopy(options or {}),
@@ -94,12 +99,17 @@ class QueueManager:
         priority: int = 0,
         options: Optional[Dict[str, Any]] = None,
         backend: Optional[str] = None,
+        allow_private: bool = False,
     ) -> List[QueueItem]:
-        """Adds a collection of URLs to the queue, pre-classifying each link in bulk."""
+        """Add a collection of URLs, skipping blank/comment and unsafe entries."""
         added = []
         for url in urls:
-            clean_url = url.strip()
+            clean_url = unwrap_media_url(str(url).strip())
             if not clean_url or clean_url.startswith("#"):
+                continue
+            check = check_url(clean_url, allow_private=allow_private)
+            if not check.ok:
+                logger.warning("Rejected queue URL %s: %s", clean_url, check.reason)
                 continue
             resolved_backend = backend or URLRouter.detect_backend_name(clean_url)
             item_id = str(uuid.uuid4())
@@ -194,19 +204,23 @@ class QueueManager:
 
     @transaction
     def mark_status(self, item_id: str, status: TaskStatus, error: Optional[str] = None) -> bool:
-        """Update the status of a specific queue entry."""
-        if item_id in self._items:
-            if status == TaskStatus.DOWNLOADING:
-                if self._items[item_id].status not in (TaskStatus.QUEUED, TaskStatus.PENDING):
-                    return False
-                self._owners[item_id] = os.getpid()
-            else:
-                self._owners.pop(item_id, None)
-            self._items[item_id].status = status
-            self._items[item_id].error_message = error
-            self.save()
-            return True
-        return False
+        """Update the status of a specific queue entry through the status table."""
+        item = self._items.get(item_id)
+        if item is None:
+            return False
+        if status == TaskStatus.DOWNLOADING:
+            # Claim transition is a CAS: only a free item can be claimed.
+            if item.status not in (TaskStatus.QUEUED, TaskStatus.PENDING):
+                return False
+            self._owners[item_id] = os.getpid()
+        elif not status_owner.can_transition(item.status, status):
+            return False
+        else:
+            self._owners.pop(item_id, None)
+        item.status = status
+        item.error_message = error
+        self.save()
+        return True
 
     @transaction
     def remove(self, item_id: str) -> None:
@@ -218,11 +232,32 @@ class QueueManager:
             self.save()
 
     @transaction
+    def release_claim(self, item_id: str) -> bool:
+        """Requeue an item this process claimed but never handed to a worker.
+
+        Safe to call after cancellation during the claim write: it only acts when
+        the persisted status is DOWNLOADING and this process still owns the item,
+        so another process's active claim is never stolen.
+        """
+        item = self._items.get(item_id)
+        if item is None or item.status != TaskStatus.DOWNLOADING:
+            return False
+        if self._owners.get(item_id) != os.getpid():
+            return False
+        if not status_owner.can_transition(item.status, TaskStatus.QUEUED):
+            return False
+        item.status = TaskStatus.QUEUED
+        item.error_message = 'Interrupted; ready to resume'
+        self._owners.pop(item_id, None)
+        self.save()
+        return True
+
+    @transaction
     def retry_failed(self) -> int:
         """Resets all failed items back to QUEUED status and clears error messages."""
         count = 0
         for item in self._items.values():
-            if item.status == TaskStatus.FAILED:
+            if item.status == TaskStatus.FAILED and status_owner.can_transition(item.status, TaskStatus.QUEUED):
                 item.status = TaskStatus.QUEUED
                 item.error_message = None
                 count += 1
@@ -327,7 +362,15 @@ class QueueManager:
                         added_at = datetime.now(timezone.utc)
                     if added_at.tzinfo is None:
                         added_at = added_at.replace(tzinfo=timezone.utc)
-                    status = TaskStatus(entry.get('status', TaskStatus.QUEUED.value))
+                    status_raw = entry.get('status', TaskStatus.QUEUED.value)
+                    status = status_owner.parse_status(status_raw)
+                    load_error = None
+                    if status is None:
+                        # Retired/unknown value: keep the item visible and retryable
+                        # instead of aborting the whole queue load.
+                        status = TaskStatus.FAILED
+                        load_error = f"Unknown persisted status: {status_raw!r}"
+                        recovered = True
                     owner = entry.get('owner_pid')
                     if status == TaskStatus.DOWNLOADING and not process_alive(owner):
                         status = TaskStatus.QUEUED
@@ -342,7 +385,7 @@ class QueueManager:
                         options=entry.get("options", {}),
                         status=status,
                         added_at=added_at,
-                        error_message=entry.get("error_message"),
+                        error_message=load_error or entry.get("error_message"),
                     )
                 self._items, self._owners = items, owners
             if recovered:

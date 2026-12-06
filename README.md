@@ -218,6 +218,8 @@ python multi-dl.py config set organize_by_site true
 | `organize_by_backend` | `true` | Groups files by engine folder (`downloads/<engine>/`) |
 | `organize_by_site` | `true` | Groups files by website host (`downloads/<engine>/<site>/`) |
 | `concurrent_downloads` | `3` | Maximum simultaneous worker streams across the pool |
+| `min_free_space_mb` | `500` | Refuse to start a download when the destination has less free space (`0` disables) |
+| `allow_private_hosts` | `false` | Allow loopback/LAN/private addresses in download URLs (blocked by default) |
 | `archive_enabled` | `true` | Enables automatic duplicate prevention via SQLite |
 
 ---

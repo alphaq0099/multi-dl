@@ -20,13 +20,29 @@ from gallery_dl import job
 from backends.base import BaseBackend
 from core.exceptions import DownloadFailedError
 from core.models import ArchiveEntry, DownloadProgress, DownloadTask, MediaType
-from core.terminal import Style, format_bytes
+from core.terminal import Style, format_bytes, str_width, truncate_to_width
 from core.workers import run_blocking
 from core.gallery_process import run_gallery_process
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 _active_trackers = threading.local()
+
+# gallery-dl exit codes (gallery_dl.exception.*: base classes carry the code).
+_GALLERY_STATUS_TEXT = {
+    1: "unspecified error",
+    4: "extraction failed (no media found or the site blocked the request)",
+    8: "bot challenge (try cookies or a proxy)",
+    16: "authentication required",
+    32: "configuration/input error",
+    64: "unsupported URL",
+}
+_GALLERY_AUTH_STATUS = (8, 16)  # ChallengeError / Authentication+Authorization
+
+
+def describe_gallery_status(status_code: int) -> str:
+    """Human-readable meaning of a gallery-dl exit status."""
+    return _GALLERY_STATUS_TEXT.get(status_code, "unknown error")
 
 
 class _GalleryDlLogHandler(logging.Handler):
@@ -123,10 +139,8 @@ class _GalleryDlBatchTracker:
 
     @staticmethod
     def _visible_len(s: str) -> int:
-        """Returns the visible column width of a string, accounting for ANSI codes and wide characters/emojis."""
-        clean = re.sub(r'\033\[[0-9;]*[a-zA-Z]', '', s)
-        extra = sum(1 for ch in clean if ord(ch) > 0x1F000 or ch in "🖼📥📦🎬📁🚀⚠️❌✅•")
-        return len(clean) + extra
+        """Visible column width, ignoring ANSI codes and accounting for wide glyphs."""
+        return str_width(s)
 
     def on_directory(self, kwdict: Dict[str, Any], folder_name: Optional[str] = None) -> None:
         """Called when gallery metadata is resolved before downloads begin."""
@@ -468,8 +482,8 @@ class _GalleryDlBatchTracker:
         fname = self.current_filename or "..."
         avail_fname = max_width - prefix_vis - 3
         if avail_fname >= 6:
-            if len(fname) > avail_fname:
-                fname_display = fname[:avail_fname - 3] + "..."
+            if str_width(fname) > avail_fname:
+                fname_display = truncate_to_width(fname, avail_fname)
             else:
                 fname_display = fname
             fname_part = f" {Style.dim('[')}{Style.white(fname_display)}{Style.dim(']')}"
@@ -817,7 +831,7 @@ class GalleryDlBackend(BaseBackend):
 
         try:
             status_code = await run_blocking(self._isolated_run, _run_download, cancel_event=cancel_event)
-            if status_code == 20:  # ERROR_AUTHENTICATION in gallery-dl
+            if status_code in _GALLERY_AUTH_STATUS:  # bot challenge or credentials needed
                 fallback_browser = self.config.get("fallback_browser_cookies", "firefox")
                 if not cookies_browser and fallback_browser:
                     auth_msg = f"AUTH: Retrying with {fallback_browser} cookies"
@@ -831,7 +845,8 @@ class GalleryDlBackend(BaseBackend):
             if tracker:
                 tracker.finish()
             if status_code != 0:
-                raise DownloadFailedError(f"gallery-dl returned status code: {status_code}")
+                raise DownloadFailedError(
+                    f"gallery-dl failed (exit {status_code}: {describe_gallery_status(status_code)})")
         except Exception as e:
             if tracker:
                 tracker.finish()
@@ -850,7 +865,8 @@ class GalleryDlBackend(BaseBackend):
                     if status_code == 0:
                         e = None
                     else:
-                        raise DownloadFailedError(f"gallery-dl returned status code: {status_code}")
+                        raise DownloadFailedError(
+                            f"gallery-dl failed (exit {status_code}: {describe_gallery_status(status_code)})")
                 except Exception as retry_err:
                     e = retry_err
 

@@ -6,14 +6,17 @@ dot-notation access, type coercion, and per-backend isolation.
 
 import copy
 import json
-import os
+import logging
 import math
 from pathlib import Path
 import shutil
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Set
 
 from core.exceptions import ConfigError
-from core.storage import atomic_json_write, file_lock
+from core import settings
+from core.storage import atomic_json_write, atomic_text_write, file_lock
+
+logger = logging.getLogger(__name__)
 
 
 def coerce_value(val: Any) -> Any:
@@ -94,21 +97,16 @@ class ConfigManager:
             "retry_failed_attempts": 3,
             "notifications": True,
             "play_sound": True,
+            "min_free_space_mb": 500,
         },
         "network": {
             "proxy": None,
             "rate_limit": None,
             "timeout": 30,
             "user_agent": None,
+            "allow_private_hosts": False,
         },
-        "engine_limits": {
-            "yt-dlp": 2,
-            "telegram-dl": 1,
-            "gallery-dl": 4,
-            "terabox-dl": 2,
-            "cyberdrop-dl": 2,
-            "anypic-dl": 2,
-        },
+        "engine_limits": dict(settings.ENGINE_LIMITS),
         "domain_limits": {
             "max_per_domain": 1,
             "enabled": True,
@@ -144,6 +142,8 @@ class ConfigManager:
             "fallback_browser_cookies": "firefox",
             "sleep_request": 0.0,
             "retries": 3,
+            "enable_failover_to_cyberdrop": True,
+            "enable_failover_to_ytdlp": True,
             "config_file": "configs/gallery-dl.json",
         },
         "telegram_dl": {
@@ -171,11 +171,6 @@ class ConfigManager:
         "cyberdrop_dl": {
             "executable_path": "cyberdrop-dl",
             "config_file": "configs/cyberdrop-dl.json",
-            "max_simultaneous": 5,
-            "use_domain_subfolders": True,
-            "include_audio": True,
-            "include_video": True,
-            "include_images": True,
         },
         "anypic_dl": {
             "min_width": 250,
@@ -197,6 +192,7 @@ class ConfigManager:
         self.config_path = Path(self.config_path)
         self._saved_data = {}
         self._data: Dict[str, Any] = {}
+        self._runtime_overrides: set[str] = set()
         self._load_env()
         self._init_example_configs()
         self.load()
@@ -275,9 +271,13 @@ class ConfigManager:
             self.save()
 
     def save(self) -> None:
-        """Persist current configuration to disk."""
+        """Persist current configuration to disk (runtime overrides excluded)."""
         try:
-            self.validate(self._data)
+            # Runtime-only overrides must never reach disk. Build the persist
+            # view with each overridden key restored to its last-saved value.
+            persist_data = self._persist_view(self._data, self._runtime_overrides)
+            # Validate what will actually be written, not a transient override.
+            self.validate(persist_data)
             with file_lock(self.config_path):
                 public = {}
                 private_path = self.config_path.with_suffix('.secrets.json')
@@ -287,7 +287,7 @@ class ConfigManager:
                 if private_path.exists():
                     private = json.loads(private_path.read_text(encoding='utf-8'))
                 previous = getattr(self, '_saved_data', {})
-                for section, value in self._data.items():
+                for section, value in persist_data.items():
                     if not isinstance(value, dict):
                         if section not in previous or previous[section] != value:
                             public[section] = value
@@ -306,13 +306,14 @@ class ConfigManager:
                 if private:
                     atomic_json_write(private_path, private)
                 atomic_json_write(self.config_path, public)
-                self._saved_data = copy.deepcopy(self._data)
+                self._saved_data = copy.deepcopy(persist_data)
         except OSError as e:
             raise ConfigError(f"Failed to write config file: {e}")
 
     def reset_defaults(self) -> None:
         """Resets configuration back to pristine factory defaults."""
         self._data = copy.deepcopy(self.DEFAULT_SCHEMA)
+        self._runtime_overrides.clear()
         self.save()
         self._init_example_configs()
 
@@ -327,15 +328,99 @@ class ConfigManager:
             return sec_data
         return sec_data.get(key, default)
 
+    def set_runtime(self, section: str, key: str, value: Any) -> None:
+        """Set an in-memory override for this process; save() never persists it.
+
+        Section/key spelling is normalized (hyphen/underscore/flat aliases), so a
+        later real write through ``set_path`` clears the same override.
+        """
+        resolved = self.resolve_key_path(f"{section}.{key}") or f"{section}.{key}"
+        norm_section, _, norm_key = resolved.partition('.')
+        norm_section = norm_section.replace('-', '_')
+        if not norm_key:
+            raise ConfigError(f"Invalid setting path: {section}.{key}")
+        current = self._data.get(norm_section)
+        if not isinstance(current, dict):
+            current = {}
+            self._data[norm_section] = current
+        current[norm_key] = value
+        self._runtime_overrides.add(f"{norm_section}.{norm_key}")
+
     def set(self, section: str, key: str, value: Any) -> None:
         """Set a configuration option in memory and persist it."""
+        self.update_many({f"{section}.{key}": value})
+
+    def _persist_view(self, data: dict, overrides: Set[str]) -> dict:
+        """Return *data* with runtime-only overrides restored to their saved values."""
+        view = copy.deepcopy(data)
+        for path in overrides:
+            section, _, key = path.partition('.')
+            section_data = view.get(section)
+            if not isinstance(section_data, dict):
+                continue
+            saved_section = self._saved_data.get(section, {})
+            if isinstance(saved_section, dict) and key in saved_section:
+                section_data[key] = saved_section[key]
+            else:
+                section_data.pop(key, None)
+        return view
+
+    def update_many(self, updates: Dict[str, Any]) -> None:
+        """Validate and persist several dotted-path settings as one transaction.
+
+        Either every value is applied and written once, or nothing changes.
+        Used by the GUI settings form so a bad later value cannot leave a
+        half-applied configuration on disk.
+        """
         candidate = copy.deepcopy(self._data)
-        candidate.setdefault(section, {})[key] = value
-        self.validate(candidate)
-        if section not in self._data or not isinstance(self._data[section], dict):
-            self._data[section] = {}
-        self._data[section][key] = value
-        self.save()
+        for path, value in updates.items():
+            section, _, key = path.partition('.')
+            if not section or not key:
+                raise ConfigError(f"Invalid setting path: {path}")
+            current = candidate.get(section)
+            if not isinstance(current, dict):
+                current = {}
+                candidate[section] = current
+            current[key] = value
+        # Validate what will be persisted; transient runtime overrides on keys
+        # not part of this update must not block it.
+        validation_overrides = set(self._runtime_overrides) - set(updates)
+        self.validate(self._persist_view(candidate, validation_overrides))
+        snapshots = self._snapshot_config_files()
+        previous = self._data
+        previous_overrides = set(self._runtime_overrides)
+        # A real update supersedes a runtime override for that key.
+        for path in updates:
+            self._runtime_overrides.discard(path)
+        self._data = candidate
+        try:
+            self.save()
+        except BaseException:
+            self._data = previous
+            self._runtime_overrides = previous_overrides
+            self._restore_config_files(snapshots)
+            raise
+
+    def _snapshot_config_files(self) -> Dict[Path, Optional[str]]:
+        """Capture public + secrets files so a failed save can be rolled back."""
+        private_path = self.config_path.with_suffix('.secrets.json')
+        snapshots: Dict[Path, Optional[str]] = {}
+        for path in (self.config_path, private_path):
+            try:
+                snapshots[path] = path.read_text(encoding='utf-8')
+            except OSError:
+                snapshots[path] = None
+        return snapshots
+
+    def _restore_config_files(self, snapshots: Dict[Path, Optional[str]]) -> None:
+        for path, payload in snapshots.items():
+            try:
+                if payload is None:
+                    path.unlink(missing_ok=True)
+                else:
+                    atomic_text_write(path, payload)
+            except OSError:
+                logger.exception("Could not roll back configuration file %s", path)
 
     FLAT_KEY_ALIASES: Dict[str, str] = {
         "max_per_domain": "domain_limits.max_per_domain",
@@ -363,18 +448,8 @@ class ConfigManager:
         "organize-by-site": "general.organize_by_site",
         "auto_detect_backend": "general.auto_detect_backend",
         "auto-detect-backend": "general.auto_detect_backend",
-        "yt-dlp": "engine_limits.yt-dlp",
-        "yt_dlp": "engine_limits.yt-dlp",
-        "gallery-dl": "engine_limits.gallery-dl",
-        "gallery_dl": "engine_limits.gallery-dl",
-        "telegram-dl": "engine_limits.telegram-dl",
-        "telegram_dl": "engine_limits.telegram-dl",
-        "terabox-dl": "engine_limits.terabox-dl",
-        "terabox_dl": "engine_limits.terabox-dl",
-        "cyberdrop-dl": "engine_limits.cyberdrop-dl",
-        "cyberdrop_dl": "engine_limits.cyberdrop-dl",
-        "anypic-dl": "engine_limits.anypic-dl",
-        "anypic_dl": "engine_limits.anypic-dl",
+        **{name: f"engine_limits.{name}" for name in settings.ENGINE_LIMITS},
+        **{alias: f"engine_limits.{canonical}" for alias, canonical in settings.ENGINE_ALIASES.items()},
         "archive_enabled": "archive.enabled",
         "archive-enabled": "archive.enabled",
         "db_path": "archive.db_path",
@@ -446,13 +521,7 @@ class ConfigManager:
 
         return None
 
-    ENV_CREDENTIAL_MAP: Dict[str, str] = {
-        "telegram_dl.api_id": "TELEGRAM_API_ID",
-        "telegram_dl.api_hash": "TELEGRAM_API_HASH",
-        "terabox_dl.ndus_cookie": "TERABOX_NDUS_COOKIE",
-        "terabox_dl.js_token": "TERABOX_JS_TOKEN",
-        "network.proxy": "GLOBAL_PROXY",
-    }
+    ENV_CREDENTIAL_MAP: Dict[str, str] = dict(settings.ENV_CREDENTIAL_MAP)
 
     def get_path(self, path: str, default: Any = None) -> Any:
         """
@@ -486,9 +555,8 @@ class ConfigManager:
                 break
 
         # Fallback to environment variable if setting is unset/empty
-        if (current is None or current == "") and resolved in self.ENV_CREDENTIAL_MAP:
-            env_var = self.ENV_CREDENTIAL_MAP[resolved]
-            env_val = os.getenv(env_var)
+        if current is None or current == "":
+            env_val = settings.env_value_for(resolved)
             if env_val:
                 return env_val
 
@@ -536,11 +604,19 @@ class ConfigManager:
             elif last_part.replace("_", "-") in current:
                 last_part = last_part.replace("_", "-")
         old_data = copy.deepcopy(self._data)
+        old_overrides = set(self._runtime_overrides)
+        snapshots = self._snapshot_config_files()
         current[last_part] = coerced
+        # A real write supersedes any runtime override for this key.
+        override_path = ".".join(parts[:-1] + [last_part])
+        self._runtime_overrides.discard(override_path)
+        self._runtime_overrides.discard(resolved)
         try:
             self.save()
-        except Exception:
+        except BaseException:
             self._data = old_data
+            self._runtime_overrides = old_overrides
+            self._restore_config_files(snapshots)
             raise
         return resolved
 
@@ -593,16 +669,15 @@ class ConfigManager:
         return dict(limits)
 
     def get_engine_limit(self, engine_name: str, default: int = 999) -> int:
-        """
-        Returns max allowed concurrent jobs for an engine, matching both hyphens and underscores.
-        """
+        """Returns max allowed concurrent jobs for an engine (hyphen/underscore safe)."""
         limits = self.engine_limits
-        norm_hyphen = engine_name.replace("_", "-")
-        norm_under = engine_name.replace("-", "_")
-        if norm_hyphen in limits:
-            return limits[norm_hyphen]
-        if norm_under in limits:
-            return limits[norm_under]
+        candidate = settings.canonical_engine(engine_name)
+        if candidate in limits:
+            return limits[candidate]
+        # Custom user keys may use either spelling; preserve the historical lookup.
+        for alternate in (candidate.replace("-", "_"), candidate.replace("_", "-")):
+            if alternate in limits:
+                return limits[alternate]
         return default
 
     @property
@@ -623,25 +698,21 @@ class ConfigManager:
     def get_backend_config(self, backend_name: str) -> Dict[str, Any]:
         """Returns isolated dictionary settings for a specific backend, incorporating environment credentials."""
         # Normalize name (yt-dlp -> yt_dlp)
-        clean_name = backend_name.replace("-", "_")
+        clean_name = settings.canonical_engine(backend_name).replace("-", "_")
         sec = self._data.get(clean_name, {})
         if not isinstance(sec, dict):
             sec = {}
         res = dict(sec)
 
-        # Inject environment variable credentials if not configured in JSON
-        if clean_name == "telegram_dl":
-            if os.getenv("TELEGRAM_API_ID") and not res.get("api_id"):
-                res["api_id"] = os.getenv("TELEGRAM_API_ID")
-            if os.getenv("TELEGRAM_API_HASH") and not res.get("api_hash"):
-                res["api_hash"] = os.getenv("TELEGRAM_API_HASH")
-        elif clean_name == "terabox_dl":
-            if os.getenv("TERABOX_NDUS_COOKIE") and not res.get("ndus_cookie"):
-                res["ndus_cookie"] = os.getenv("TERABOX_NDUS_COOKIE")
-            elif os.getenv("TERABOX_NDUS") and not res.get("ndus_cookie"):
-                res["ndus_cookie"] = os.getenv("TERABOX_NDUS")
-            if os.getenv("TERABOX_JS_TOKEN") and not res.get("js_token"):
-                res["js_token"] = os.getenv("TERABOX_JS_TOKEN")
+        # Inject environment variable credentials if not configured in JSON.
+        # Backend sections share the canonical path registry with get_path().
+        for path in settings.ENV_CREDENTIAL_MAP:
+            path_section, _, path_key = path.partition('.')
+            if path_section != clean_name or res.get(path_key):
+                continue
+            env_val = settings.env_value_for(path)
+            if env_val:
+                res[path_key] = env_val
 
         # Inject global proxy fallback into backend config if not overridden
         if self.proxy and not res.get("proxy"):
@@ -654,8 +725,7 @@ class ConfigManager:
             res.setdefault('rate_limit_bytes', net['rate_limit'])
         return res
 
-    SECRET_PATHS = ('telegram_dl.api_id', 'telegram_dl.api_hash', 'terabox_dl.ndus_cookie',
-                    'terabox_dl.js_token', 'network.proxy')
+    SECRET_PATHS = tuple(settings.ENV_CREDENTIAL_MAP)
 
     @classmethod
     def validate(cls, data):

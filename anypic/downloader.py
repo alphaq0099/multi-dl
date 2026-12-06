@@ -82,11 +82,12 @@ class StateStore:
 
 class Downloader:
     def __init__(self, cfg: Config, fetcher: Fetcher, state: StateStore, progress=None,
-                 transfer_hook=None, batch_hook=None):
+                 transfer_hook=None, batch_hook=None, cancel_event=None):
         self.cfg = cfg
         self.fetcher = fetcher
         self.state = state
         self.progress = progress  # rich Progress task (optional)
+        self.cancel_event = cancel_event
         # transfer_hook(info: ProbeInfo, delta: int, done: bool = False) fires
         # per downloaded chunk and once per finished file; embedders (e.g. the
         # MULTI_DOWNLOADER adapter) use it to mirror live progress. All hook
@@ -144,6 +145,10 @@ class Downloader:
                       on_progress=None, sub_dir: str | None = None) -> DownloadResult:
         url = info.url
         res = DownloadResult(url=url)
+        if self.cancel_event is not None and self.cancel_event.is_set():
+            res.status = "failed"
+            res.note = "cancelled"
+            return res
 
         if self.cfg.dedup:
             existing = self.state.get_by_url(url)
@@ -170,7 +175,7 @@ class Downloader:
         try:
             path, nbytes, md5 = self.fetcher.download_file(
                 url, dest, referer=page_url, max_bytes=self.cfg.max_bytes,
-                on_progress=on_progress)
+                on_progress=on_progress, cancel_event=self.cancel_event)
         except FetchError as e:
             res.status = "failed"
             res.note = str(e)[:200]
@@ -240,9 +245,13 @@ class Downloader:
                 pass
         results: list[DownloadResult] = []
         done = 0
+        if self.cancel_event is not None and self.cancel_event.is_set():
+            return results
         with ThreadPoolExecutor(max_workers=min(self.cfg.workers, len(probes))) as pool:
             futures = {}
             for p in probes:
+                if self.cancel_event is not None and self.cancel_event.is_set():
+                    break
                 sub, cb = None, None
                 if progress is not None:
                     name = unquote(urlsplit(p.url).path).rsplit("/", 1)[-1][:32] or "image"

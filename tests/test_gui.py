@@ -72,5 +72,10 @@ async def test_gui_main_headless_initialization():
             pass
 
     mock_page = MockPage()
-    await gui_mod.main(mock_page)
+    try:
+        await gui_mod.main(mock_page)
+    finally:
+        # main() sets the GUI's non-interactive capability; tests share a process.
+        from core.terminal import Style
+        Style.set_interactive(None)
     assert len(mock_page.controls) >= 2

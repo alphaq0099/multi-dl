@@ -51,6 +51,8 @@ from core.exceptions import MultiDLError, ConfigError
 from core.models import ArchiveEntry, TaskStatus
 from core.queue_manager import QueueManager
 from core.router import URLRouter
+from core.url_guard import check_url
+from core import settings as engine_settings
 from core.updater import EngineUpdater
 from core.models import BatchSummaryReport
 from core.storage import atomic_json_write
@@ -326,18 +328,37 @@ def _print_archive_table(entries: List[ArchiveEntry]) -> None:
     print(f"  {'─' * (max_w - 4)}\n")
 
 
+def silence_run_notifications(config: ConfigManager, options: Optional[dict] = None) -> None:
+    """Disables completion chimes for this run only (in-memory; nothing persisted)."""
+    if options and options.get("no_sound"):
+        config.set_runtime("general", "notifications", False)
+        config.set_runtime("general", "play_sound", False)
+
+
+def _allow_private_hosts(config: ConfigManager) -> bool:
+    """Reads network.allow_private_hosts for the URL ingestion guard."""
+    try:
+        return bool(config.get("network", "allow_private_hosts", False))
+    except Exception:
+        return False
+
+
 async def download_url(url: str, backend_name: str = None, options: dict = None):
     config = ConfigManager()
     archive = ArchiveManager(config.archive_db_path)
     options = options or {}
 
-    if options.get("no_sound"):
-        config._data.setdefault("general", {})["notifications"] = False
-        config._data.setdefault("general", {})["play_sound"] = False
+    silence_run_notifications(config, options)
+
+    check = check_url(url, allow_private=_allow_private_hosts(config))
+    if not check.ok:
+        print(f"{Style.tag('❌', 'BLOCKED', Style.RED)} {check.reason}")
+        return None
 
     batch_queue = new_batch_queue()
     batch_queue.clear()
-    batch_queue.add_batch([url], backend=backend_name, options=options)
+    batch_queue.add_batch([url], backend=backend_name, options=options,
+                          allow_private=_allow_private_hosts(config))
 
     dispatcher = QueueDispatcher(config=config, queue_manager=batch_queue, archive=archive)
     return await dispatcher.run(concurrency=1)
@@ -468,7 +489,7 @@ async def run_retry_failed(config: ConfigManager, archive: ArchiveManager) -> No
 
     batch_queue = new_batch_queue()
     batch_queue.clear()
-    batch_queue.add_batch(failed)
+    batch_queue.add_batch(failed, allow_private=_allow_private_hosts(config))
     clear_failed_urls()
     dispatcher = QueueDispatcher(config=config, queue_manager=batch_queue, archive=archive)
     return await dispatcher.run()
@@ -721,19 +742,14 @@ def format_config_value(key: str, val: Any) -> str:
     key_lower = str(key).lower().replace("-", "_")
     is_sensitive = any(s in key_lower for s in SENSITIVE_CONFIG_KEYS)
 
-    ENV_CREDENTIAL_HINTS = {
-        "api_id": "TELEGRAM_API_ID",
-        "api_hash": "TELEGRAM_API_HASH",
-        "ndus_cookie": "TERABOX_NDUS_COOKIE",
-        "js_token": "TERABOX_JS_TOKEN",
-        "proxy": "GLOBAL_PROXY",
-    }
+    env_backed = any(
+        path.rsplit(".", 1)[-1] == key_lower and engine_settings.env_is_set(path)
+        for path in engine_settings.ENV_CREDENTIAL_MAP
+    )
 
     if val is None or val == "":
-        if key_lower in ENV_CREDENTIAL_HINTS:
-            env_var = ENV_CREDENTIAL_HINTS[key_lower]
-            if os.getenv(env_var) or (key_lower == "ndus_cookie" and os.getenv("TERABOX_NDUS")):
-                return Style.green("******** (Configured via .env)")
+        if env_backed:
+            return Style.green("******** (Configured via .env)")
         return Style.dim("None (not configured)")
 
     if is_sensitive and isinstance(val, (str, int)):
@@ -1023,7 +1039,7 @@ async def interactive_mode():
         if cmd_candidate in ("notifications", "notification", "sound"):
             st = Style.green("ENABLED") if config.notifications_enabled else Style.red("DISABLED")
             print(f"\n{Style.tag('🔔', 'NOTIFICATIONS', Style.CYAN)} Audio completion chime is currently {st}")
-            print(f"  {Style.dim('Type \"notifications off\" or \"notifications on\" to change.')}\n")
+            print("  " + Style.dim('Type "notifications off" or "notifications on" to change.') + "\n")
             continue
 
         # 2c. Proxy Test & Management Commands
@@ -1182,7 +1198,8 @@ async def interactive_mode():
 
             batch_queue = new_batch_queue()
             batch_queue.clear()
-            batch_queue.add_batch(extracted_urls, backend=forced_backend, options=inline_opts)
+            batch_queue.add_batch(extracted_urls, backend=forced_backend, options=inline_opts,
+                                  allow_private=_allow_private_hosts(config))
 
             dispatcher = QueueDispatcher(config=config, queue_manager=batch_queue, archive=archive)
             await dispatcher.run()
@@ -1418,13 +1435,12 @@ def main():
             print(f"\n{Style.tag('📦', 'BATCH', Style.MAGENTA)} Ingested {Style.bold(str(len(extracted_urls)))} links for immediate concurrent download...")
 
         config = ConfigManager()
-        if opts.get("no_sound"):
-            config._data.setdefault("general", {})["notifications"] = False
-            config._data.setdefault("general", {})["play_sound"] = False
+        silence_run_notifications(config, opts)
         archive = ArchiveManager(config.archive_db_path)
         batch_queue = new_batch_queue()
         batch_queue.clear()
-        batch_queue.add_batch(extracted_urls, backend=parsed_direct.backend, options=opts)
+        batch_queue.add_batch(extracted_urls, backend=parsed_direct.backend, options=opts,
+                              allow_private=_allow_private_hosts(config))
 
         dispatcher = QueueDispatcher(config=config, queue_manager=batch_queue, archive=archive)
         run_download(dispatcher.run(concurrency=parsed_direct.concurrency))
@@ -1545,12 +1561,37 @@ def main():
     if getattr(args, "interactive", False) or args.command == "interactive":
         asyncio.run(interactive_mode())
     elif getattr(args, "update", False) or args.command == "update":
-        target = getattr(args, "engine", "all")
+        # Mirrors the fast-path mapping above; kept correct in case the
+        # fast-path interception ever changes.
+        target = (getattr(args, "engine", "all") or "all").lower()
         updater = EngineUpdater()
-        if target == "all":
+        update_actions = {
+            "yt-dlp": ("yt-dlp", updater.update_ytdlp),
+            "ytdlp": ("yt-dlp", updater.update_ytdlp),
+            "gallery-dl": ("gallery-dl", updater.update_gallerydl),
+            "gallerydl": ("gallery-dl", updater.update_gallerydl),
+            "curl_cffi": ("curl_cffi", updater.update_curl_cffi),
+            "curlcffi": ("curl_cffi", updater.update_curl_cffi),
+            "telegram-dl": ("Telegram-dl", updater.update_telegramdl),
+            "telegramdl": ("Telegram-dl", updater.update_telegramdl),
+            "telegram": ("Telegram-dl", updater.update_telegramdl),
+            "terabox-dl": ("Terabox-dl", updater.update_teraboxdl),
+            "teraboxdl": ("Terabox-dl", updater.update_teraboxdl),
+            "terabox": ("Terabox-dl", updater.update_teraboxdl),
+            "cyberdrop-dl": ("cyberdrop-dl", updater.update_cyberdropdl),
+            "cyberdropdl": ("cyberdrop-dl", updater.update_cyberdropdl),
+            "cyberdrop": ("cyberdrop-dl", updater.update_cyberdropdl),
+            "multi-dl": ("MULTI_DOWNLOADER", updater.update_self),
+            "self": ("MULTI_DOWNLOADER", updater.update_self),
+        }
+        if target in ("all", ""):
             updater.update_all()
+        elif target in update_actions:
+            label, action = update_actions[target]
+            _, msg = action()
+            print(f"{label}: {msg}")
         else:
-            updater.update_all()
+            print(f"{Style.tag('❌', 'UNKNOWN', Style.RED)} Unknown engine '{target}'. Use: yt-dlp, gallery-dl, terabox-dl, telegram-dl, cyberdrop-dl, multi-dl (this app), curl_cffi (network package), or all.")
     elif args.command == "download":
         raw_inputs = list(args.urls or [])
         if getattr(args, "file", None):
@@ -1600,9 +1641,7 @@ def main():
             opts["impersonate"] = args.impersonate
 
         config = ConfigManager()
-        if opts.get("no_sound"):
-            config._data.setdefault("general", {})["notifications"] = False
-            config._data.setdefault("general", {})["play_sound"] = False
+        silence_run_notifications(config, opts)
         archive = ArchiveManager(config.archive_db_path)
 
         if len(extracted_urls) == 1 and not source_files and not getattr(args, "concurrency", None):
@@ -1617,7 +1656,8 @@ def main():
 
         batch_queue = new_batch_queue()
         batch_queue.clear()
-        batch_queue.add_batch(extracted_urls, backend=getattr(args, "backend", None), options=opts)
+        batch_queue.add_batch(extracted_urls, backend=getattr(args, "backend", None), options=opts,
+                              allow_private=_allow_private_hosts(config))
 
         dispatcher = QueueDispatcher(config=config, queue_manager=batch_queue, archive=archive)
         run_download(dispatcher.run(concurrency=getattr(args, "concurrency", None)))
@@ -1747,7 +1787,9 @@ def main():
                 file_names = ", ".join(Path(f).name for f in source_files)
                 print(f"\n{Style.tag('📄', 'BATCH FILE', Style.CYAN)} Read {Style.bold(str(len(extracted_urls)))} links from {Style.white(file_names)}")
 
-            added = target_queue.add_batch(extracted_urls, priority=args.priority, backend=args.backend)
+            config = ConfigManager()
+            added = target_queue.add_batch(extracted_urls, priority=args.priority, backend=args.backend,
+                                           allow_private=_allow_private_hosts(config))
             q_label = "batch queue" if getattr(args, "batch", False) else "download queue"
             print(f"\n{Style.tag('✅', 'QUEUE', Style.GREEN)} Added {Style.bold(str(len(added)))} item(s) to {q_label}:")
             for it in added[:8]:
@@ -1823,13 +1865,12 @@ def main():
             opts["no_sound"] = True
 
         config = ConfigManager()
-        if opts.get("no_sound"):
-            config._data.setdefault("general", {})["notifications"] = False
-            config._data.setdefault("general", {})["play_sound"] = False
+        silence_run_notifications(config, opts)
         archive = ArchiveManager(config.archive_db_path)
         batch_queue = new_batch_queue()
         batch_queue.clear()
-        batch_queue.add_batch(extracted_urls, options=opts)
+        batch_queue.add_batch(extracted_urls, options=opts,
+                              allow_private=_allow_private_hosts(config))
 
         dispatcher = QueueDispatcher(config=config, queue_manager=batch_queue, archive=archive)
         run_download(dispatcher.run(concurrency=getattr(args, "concurrency", None)))

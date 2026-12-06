@@ -223,3 +223,14 @@ def test_gallerydl_bunkr_album_folder_title_resolution():
 
 
 
+
+def test_gallery_status_codes_are_explained_and_auth_codes_retry():
+    from backends.gallerydl_backend import _GALLERY_AUTH_STATUS, describe_gallery_status
+
+    assert "extraction failed" in describe_gallery_status(4)
+    assert "bot challenge" in describe_gallery_status(8)
+    assert "authentication" in describe_gallery_status(16)
+    assert "unsupported" in describe_gallery_status(64)
+    assert describe_gallery_status(42) == "unknown error"
+    # gallery-dl's auth/challenge codes are 8 and 16 (20 is not an exit code).
+    assert _GALLERY_AUTH_STATUS == (8, 16)

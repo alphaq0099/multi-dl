@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -17,7 +18,7 @@ from core.archive import ArchiveManager
 from core.config import ConfigManager
 from core.exceptions import ConfigError, DownloadFailedError
 from core.files import contained_path, safe_name
-from core.models import ArchiveEntry, BatchSummaryReport, DownloadTask, TaskStatus
+from core.models import ArchiveEntry, BatchSummaryReport, DownloadTask, MediaType, TaskStatus
 from core.queue_manager import QueueManager
 from core.workers import run_blocking
 
@@ -284,7 +285,12 @@ def test_pending_archive_records_recover_on_next_start(tmp_path):
 async def test_gui_buttons_are_async_and_links_are_queued_while_busy():
     tree = ast.parse((ROOT / 'multi-dl-gui.py').read_text(encoding='utf-8'))
     names = {node.name for node in ast.walk(tree) if isinstance(node, ast.AsyncFunctionDef)}
-    assert {'on_download_click', 'on_start_queue_click', 'on_watcher_switch_change'} <= names
+    assert {'on_download_click', 'on_start_queue_click', 'on_watcher_switch_change',
+            'on_add_queue_click', 'on_remove_queue_item', 'on_retry_failed_click',
+            'on_clear_queue_click', 'on_stop_click'} <= names
+    stop_fn = next(n for n in ast.walk(tree)
+                   if isinstance(n, ast.AsyncFunctionDef) and n.name == 'on_stop_click')
+    assert any(isinstance(n, ast.Attribute) and n.attr == 'cancel' for n in ast.walk(stop_fn))
     trigger = next(n for n in ast.walk(tree) if isinstance(n, ast.AsyncFunctionDef) and n.name == 'trigger_download')
     # Exercise the busy branch through a wrapper that supplies its closure state.
     factory = ast.parse('async def outer():\n    is_downloading = True\n').body[0]
@@ -292,11 +298,14 @@ async def test_gui_buttons_are_async_and_links_are_queued_while_busy():
     factory.body.append(ast.Return(value=ast.Name(id='trigger_download', ctx=ast.Load())))
     ast.fix_missing_locations(factory)
     queue = MagicMock()
-    namespace = dict(Optional=__import__('typing').Optional, List=list, queue_manager=queue, show_toast=lambda *a, **k: None)
+    namespace = dict(Optional=__import__('typing').Optional, List=list, queue_manager=queue,
+                     show_toast=lambda *a, **k: None,
+                     _allow_private_hosts=lambda: False,
+                     run_blocking=__import__('core.workers', fromlist=['run_blocking']).run_blocking)
     exec(compile(ast.Module(body=[factory], type_ignores=[]), 'gui_trigger_test', 'exec'), namespace)
     handler = await namespace['outer']()
     await handler(['https://example.com/new'])
-    queue.add_batch.assert_called_once_with(['https://example.com/new'])
+    queue.add_batch.assert_called_once_with(['https://example.com/new'], allow_private=False)
 
 
 def test_cli_download_failure_uses_nonzero_exit():
@@ -620,3 +629,139 @@ async def test_dispatcher_failover_never_chains_twice(tmp_path):
     result = await dispatcher.run(concurrency=1, tracker=GuiMultiBarTracker(), quiet=True)
     assert result.failed_count == 1
     assert attempts == ['yt-dlp', 'anypic-dl']  # exactly one failover, no chain
+
+@pytest.mark.asyncio
+async def test_dispatcher_state_io_runs_off_event_loop(tmp_path):
+    """Queue/archive disk I/O must not block the asyncio event loop.
+
+    Both are moved through run_blocking; if either call is executed inline the
+    observed thread id equals the event-loop thread and this test fails.
+    """
+    from core.dispatcher import QueueDispatcher
+    from core.terminal import MultiBarManager
+
+    cfg = ConfigManager(config_path=tmp_path / "config.json")
+    cfg.update_many({
+        "general.download_dir": str(tmp_path / "downloads"),
+        "general.organize_by_backend": False,
+        "general.organize_by_site": False,
+    })
+    queue = QueueManager(tmp_path / "queue.json")
+    archive = ArchiveManager(tmp_path / "archive.db")
+
+    media = tmp_path / "video.mp4"
+    media.write_bytes(b"x")
+    entry = ArchiveEntry(
+        url="https://example.com/a.mp4",
+        file_path=str(media),
+        file_name="video.mp4",
+        backend="fake",
+        file_size=1,
+        media_type=MediaType.VIDEO,
+    )
+
+    class FakeBackend:
+        name = "fake"
+        config = {}
+
+        async def download(self, task, progress_callback=None):
+            return entry
+
+        async def close(self):
+            pass
+
+    class FakeRouter:
+        backends = {"fake": FakeBackend()}
+
+        def route(self, url, backend_override=None):
+            return FakeBackend()
+
+    dispatcher = QueueDispatcher(config=cfg, queue_manager=queue, archive=archive, router=FakeRouter())
+    item = queue.add("https://example.com/a.mp4", backend="fake")
+
+    main_thread = threading.get_ident()
+    observed = []
+    original_mark = queue.mark_status
+    original_get = archive.get_by_url
+
+    def mark_spy(*args, **kwargs):
+        observed.append(("mark", threading.get_ident()))
+        return original_mark(*args, **kwargs)
+
+    def get_spy(*args, **kwargs):
+        observed.append(("get", threading.get_ident()))
+        return original_get(*args, **kwargs)
+
+    queue.mark_status = mark_spy
+    archive.get_by_url = get_spy
+
+    bar = MultiBarManager(max_slots=1, is_tty=False)
+    ok, skipped, _size, err, _path = await dispatcher._execute_item(item, 1, bar)
+
+    assert ok is True
+    assert skipped is False
+    assert err is None
+    assert {kind for kind, _ in observed} >= {"mark", "get"}
+    assert all(thread_id != main_thread for _, thread_id in observed)
+    assert queue.get_item(item.id).status == TaskStatus.COMPLETED
+
+@pytest.mark.asyncio
+async def test_cancel_during_claim_requeues_item(tmp_path):
+    """A cancellation between claiming and handing off must not strand an item.
+
+    The claim write is now awaited off-loop, so CancelledError can be delivered
+    between the DOWNLOADING write and task creation. The dispatcher must release
+    its own claim back to QUEUED.
+    """
+    from core.dispatcher import QueueDispatcher
+    from core.terminal import MultiBarManager
+
+    cfg = ConfigManager(config_path=tmp_path / "config.json")
+    cfg.update_many({
+        "general.download_dir": str(tmp_path / "downloads"),
+        "general.organize_by_backend": False,
+        "general.organize_by_site": False,
+    })
+    queue = QueueManager(tmp_path / "queue.json")
+    archive = ArchiveManager(tmp_path / "archive.db")
+    item = queue.add("https://example.com/a.mp4", backend="fake")
+
+    claimed = threading.Event()
+    release = threading.Event()
+    original_mark = queue.mark_status
+
+    def slow_mark(item_id, status, error=None):
+        if status == TaskStatus.DOWNLOADING:
+            claimed.set()
+            release.wait(5)
+        return original_mark(item_id, status, error)
+
+    queue.mark_status = slow_mark
+
+    class FakeRouter:
+        backends = {}
+
+        def route(self, url, backend_override=None):
+            raise AssertionError("must not dispatch after cancellation")
+
+    dispatcher = QueueDispatcher(config=cfg, queue_manager=queue, archive=archive, router=FakeRouter())
+    run_task = asyncio.create_task(
+        dispatcher.run(
+            concurrency=1,
+            tracker=MultiBarManager(max_slots=1, is_tty=False),
+            quiet=True,
+        )
+    )
+
+    for _ in range(500):
+        if claimed.is_set():
+            break
+        await asyncio.sleep(0.01)
+    assert claimed.is_set()
+
+    run_task.cancel()
+    release.set()
+    with pytest.raises(asyncio.CancelledError):
+        await run_task
+
+    assert queue.get_item(item.id).status == TaskStatus.QUEUED

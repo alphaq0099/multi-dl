@@ -111,13 +111,17 @@ logger = logging.getLogger("MultiDlGUI")
 
 # Multi-Downloader Core Modules
 from core.archive import ArchiveManager
-from core.clipboard import ClipboardWatcher, load_failed_urls
+from core.clipboard import ClipboardWatcher, ClipboardWatcherController, load_failed_urls
 from core.config import ConfigManager
+from core.exceptions import ConfigError
 from core.dispatcher import QueueDispatcher
 from core.gui_tracker import GuiMultiBarTracker, format_bytes, format_dual_bytes
 from core.models import ArchiveEntry, TaskStatus
 from core.queue_manager import QueueManager
 from core.router import URLRouter
+from core.terminal import Style
+from core.url_guard import check_url
+from core.workers import run_blocking
 
 # --- Color Theme Palette ---
 BG_COLOR = "#121214"
@@ -165,6 +169,9 @@ def open_in_file_manager(target_path: Path):
 
 async def main(page: ft.Page):
     logger.info("Initializing MULTI_DOWNLOADER GUI...")
+    # The desktop app has no usable console for credential prompts; backends must
+    # raise actionable errors instead of blocking on input() in a hidden console.
+    Style.set_interactive(False)
 
     # --- Page & Window Configuration ---
     page.title = "MULTI_DOWNLOADER — Universal Media & File Downloader (v4.7.0)"
@@ -187,8 +194,6 @@ async def main(page: ft.Page):
     # State tracking
     is_downloading = False
     active_download_tasks: Set[asyncio.Task] = set()
-    clipboard_watcher_running = False
-    clipboard_stop_event = asyncio.Event()
     focused_textfield: Optional[ft.TextField] = None
 
     # Safe Control Update Helper
@@ -249,7 +254,7 @@ async def main(page: ft.Page):
         nonlocal ui_update_pending
         try:
             update_active_downloads_ui()
-            update_queue_stats_ui()
+            await update_queue_stats_ui()
         finally:
             ui_update_pending = False
 
@@ -557,12 +562,32 @@ async def main(page: ft.Page):
         safe_update(active_downloads_column)
 
     # Download action trigger
+    def _allow_private_hosts() -> bool:
+        return bool(config.get("network", "allow_private_hosts", False))
+
+    def filter_safe_urls(urls: List[str]) -> List[str]:
+        """Drop unsafe schemes/hosts and tell the user why."""
+        allowed: List[str] = []
+        blocked: List[str] = []
+        for candidate in urls:
+            result = check_url(candidate, allow_private=_allow_private_hosts())
+            if result.ok:
+                allowed.append(candidate)
+            else:
+                blocked.append(result.reason)
+        if blocked:
+            logger.warning("Blocked %d unsafe URL(s): %s", len(blocked), blocked[:3])
+            show_toast(f"Blocked {len(blocked)} unsafe link(s): {blocked[0]}", is_error=True)
+        return allowed
+
     async def trigger_download(urls_to_download: Optional[List[str]] = None):
         nonlocal is_downloading
         if is_downloading:
             if urls_to_download:
-                queue_manager.add_batch(urls_to_download)
-                show_toast(f"Added {len(urls_to_download)} links to the active queue.", is_success=True)
+                added = await run_blocking(queue_manager.add_batch, urls_to_download,
+                                           allow_private=_allow_private_hosts())
+                if added:
+                    show_toast(f"Added {len(added)} links to the active queue.", is_success=True)
             return
 
         if urls_to_download is not None and not urls_to_download:
@@ -583,7 +608,8 @@ async def main(page: ft.Page):
                 opts["resolution"] = resolution_dropdown.value
 
         download_now_btn.disabled = True
-        safe_update(download_now_btn)
+        stop_btn.disabled = False
+        safe_update(download_now_btn, stop_btn)
         count_desc = f"{len(urls_to_download)} URL(s)" if urls_to_download is not None else "queued items"
         show_toast(f"Starting transfer for {count_desc}...", is_success=True)
 
@@ -604,16 +630,20 @@ async def main(page: ft.Page):
                     is_success=(report.failed_count == 0),
                     is_error=(report.failed_count > 0 and report.succeeded_count == 0),
                 )
+            except asyncio.CancelledError:
+                show_toast("Batch stopped. Interrupted items were re-queued.", is_success=True)
+                raise
             except Exception as ex:
                 logger.error(f"Download execution error: {traceback.format_exc()}")
                 show_toast(f"Download error: {str(ex)}", is_error=True)
             finally:
                 is_downloading = False
                 download_now_btn.disabled = False
-                safe_update(download_now_btn)
-                update_queue_stats_ui()
-                update_archive_table_ui()
-                if batch_finished and queue_manager.count_remaining():
+                stop_btn.disabled = True
+                safe_update(download_now_btn, stop_btn)
+                await update_queue_stats_ui()
+                await update_archive_table_ui()
+                if batch_finished and await run_blocking(queue_manager.count_remaining):
                     asyncio.create_task(trigger_download(None))
 
         task = asyncio.create_task(_run_task())
@@ -621,14 +651,14 @@ async def main(page: ft.Page):
         task.add_done_callback(active_download_tasks.discard)
 
     async def on_download_click(e):
-        urls = parse_input_urls(url_input.value or "")
+        urls = filter_safe_urls(parse_input_urls(url_input.value or ""))
         if not urls:
             show_toast("Please enter at least one media link.", is_error=True)
             return
         asyncio.create_task(trigger_download(urls))
 
-    def on_add_queue_click(e):
-        urls = parse_input_urls(url_input.value or "")
+    async def on_add_queue_click(e):
+        urls = filter_safe_urls(parse_input_urls(url_input.value or ""))
         if not urls:
             show_toast("Please enter at least one media link.", is_error=True)
             return
@@ -642,12 +672,22 @@ async def main(page: ft.Page):
         if resolution_dropdown.value and resolution_dropdown.value != "best":
             opts["resolution"] = resolution_dropdown.value
 
-        added = queue_manager.add_batch(urls, options=opts)
+        added = await run_blocking(queue_manager.add_batch, urls, options=opts,
+                                   allow_private=_allow_private_hosts())
         show_toast(f"Enqueued {len(added)} URL(s) to Queue.", is_success=True)
         url_input.value = ""
         safe_update(url_input)
         update_detected_engines()
-        update_queue_stats_ui()
+        await update_queue_stats_ui()
+
+    async def on_stop_click(e):
+        if not is_downloading:
+            return
+        stop_btn.disabled = True
+        safe_update(stop_btn)
+        show_toast("Stopping active downloads…", is_success=True)
+        for task in list(active_download_tasks):
+            task.cancel()
 
     def on_clear_input_click(e):
         url_input.value = ""
@@ -675,6 +715,18 @@ async def main(page: ft.Page):
             shape=ft.RoundedRectangleBorder(radius=8),
         ),
         on_click=on_download_click,
+    )
+
+    stop_btn = ft.OutlinedButton(
+        text="Stop",
+        icon=ft.Icons.STOP_CIRCLE_ROUNDED,
+        style=ft.ButtonStyle(
+            color=ACCENT_RED,
+            side=ft.BorderSide(1, ACCENT_RED),
+            shape=ft.RoundedRectangleBorder(radius=8),
+        ),
+        on_click=on_stop_click,
+        disabled=True,
     )
 
     add_queue_btn = ft.OutlinedButton(
@@ -738,6 +790,7 @@ async def main(page: ft.Page):
                             controls=[
                                 clear_input_btn,
                                 add_queue_btn,
+                                stop_btn,
                                 download_now_btn,
                             ],
                         ),
@@ -808,8 +861,8 @@ async def main(page: ft.Page):
 
     queue_list_column = ft.Column(spacing=8, scroll=ft.ScrollMode.AUTO, expand=True)
 
-    def update_queue_stats_ui():
-        items = queue_manager.list_all()
+    async def update_queue_stats_ui():
+        items = await run_blocking(queue_manager.list_all)
         total_count = len(items)
         pending_count = sum(1 for it in items if it.status in (TaskStatus.PENDING, TaskStatus.QUEUED))
         completed_count = sum(1 for it in items if it.status == TaskStatus.COMPLETED)
@@ -877,7 +930,7 @@ async def main(page: ft.Page):
                                         icon_size=16,
                                         icon_color=TEXT_DIM,
                                         tooltip="Remove Item",
-                                        on_click=lambda _, item_id=it.id: on_remove_queue_item(item_id),
+                                        on_click=lambda _, item_id=it.id: asyncio.create_task(on_remove_queue_item(item_id)),
                                     ),
                                 ],
                             ),
@@ -887,30 +940,36 @@ async def main(page: ft.Page):
                 queue_list_column.controls.append(row)
         safe_update(queue_list_column)
 
-    def on_remove_queue_item(item_id: str):
-        queue_manager.remove(item_id)
-        update_queue_stats_ui()
+    async def on_remove_queue_item(item_id: str):
+        try:
+            await run_blocking(queue_manager.remove, item_id)
+        except (ConfigError, TimeoutError, OSError) as exc:
+            logger.exception("Could not remove queue item %s", item_id)
+            show_toast(f"Could not remove item: {exc}", is_error=True)
+            return
+        await update_queue_stats_ui()
         show_toast("Item removed from queue.")
 
     async def on_start_queue_click(e):
-        pending_items = queue_manager.get_pending_items()
+        pending_items = await run_blocking(queue_manager.get_pending_items)
         if not pending_items:
             show_toast("No pending items in queue.", is_error=True)
             return
         asyncio.create_task(trigger_download(None))
 
-    def on_retry_failed_click(e):
+    async def on_retry_failed_click(e):
         failed_links = load_failed_urls()
         if not failed_links:
             show_toast("No failed links found in data/failed_links.txt.", is_error=True)
             return
-        queue_manager.add_batch(failed_links)
-        update_queue_stats_ui()
-        show_toast(f"Re-enqueued {len(failed_links)} failed link(s).", is_success=True)
+        added = await run_blocking(queue_manager.add_batch, failed_links,
+                                   allow_private=_allow_private_hosts())
+        await update_queue_stats_ui()
+        show_toast(f"Re-enqueued {len(added)} failed link(s).", is_success=True)
 
-    def on_clear_queue_click(e):
-        queue_manager.clear()
-        update_queue_stats_ui()
+    async def on_clear_queue_click(e):
+        await run_blocking(queue_manager.clear)
+        await update_queue_stats_ui()
         show_toast("Queue cleared.")
 
     queue_tab_view = ft.Container(
@@ -997,8 +1056,21 @@ async def main(page: ft.Page):
 
     archive_list_column = ft.Column(spacing=6, scroll=ft.ScrollMode.AUTO, expand=True)
 
-    def update_archive_table_ui(e=None):
-        stats = archive.get_stats()
+    archive_render_generation = 0
+    async def update_archive_table_ui(e=None):
+        nonlocal archive_render_generation
+        archive_render_generation += 1
+        generation = archive_render_generation
+
+        # Snapshot the query before awaiting so rapid typing cannot mix inputs
+        # from two renders; a newer render bumps the generation and wins.
+        query = (archive_search_input.value or "").strip()
+        eng_filter = archive_engine_filter.value or "all"
+        backend_arg = None if eng_filter == "all" else eng_filter
+
+        stats = await run_blocking(archive.get_stats)
+        if generation != archive_render_generation:
+            return
         archive_stat_total.value = str(stats.get("total_count", 0))
         archive_stat_bytes.value = format_bytes(stats.get("total_bytes", 0))
         by_backend = stats.get("by_backend", {})
@@ -1007,16 +1079,13 @@ async def main(page: ft.Page):
 
         safe_update(archive_stat_total, archive_stat_bytes, archive_stat_top_engine)
 
-        # Query entries
-        query = (archive_search_input.value or "").strip()
-        eng_filter = archive_engine_filter.value or "all"
-        backend_arg = None if eng_filter == "all" else eng_filter
-
-        entries: List[ArchiveEntry] = []
         if query:
-            entries = archive.search(query, backend=backend_arg)
+            entries: List[ArchiveEntry] = await run_blocking(archive.search, query, backend=backend_arg)
         else:
-            entries = archive.list_recent(limit=50, backend=backend_arg)
+            entries = await run_blocking(archive.list_recent, limit=50, backend=backend_arg)
+
+        if generation != archive_render_generation:
+            return
 
         archive_list_column.controls.clear()
         if not entries:
@@ -1088,8 +1157,27 @@ async def main(page: ft.Page):
 
         safe_update(archive_list_column)
 
-    archive_search_input.on_change = update_archive_table_ui
-    archive_engine_filter.on_change = update_archive_table_ui
+    # Debounce archive search/filter so typing does not hit SQLite per keystroke.
+    # The generation token inside update_archive_table_ui still discards stale renders.
+    archive_search_debounce: Optional[asyncio.Task] = None
+
+    async def _debounced_archive_refresh():
+        nonlocal archive_search_debounce
+        try:
+            await asyncio.sleep(0.2)
+        except asyncio.CancelledError:
+            return
+        archive_search_debounce = None
+        await update_archive_table_ui()
+
+    def on_archive_filter_change(e):
+        nonlocal archive_search_debounce
+        if archive_search_debounce is not None:
+            archive_search_debounce.cancel()
+        archive_search_debounce = asyncio.create_task(_debounced_archive_refresh())
+
+    archive_search_input.on_change = on_archive_filter_change
+    archive_engine_filter.on_change = on_archive_filter_change
 
     archive_tab_view = ft.Container(
         padding=20,
@@ -1231,24 +1319,27 @@ async def main(page: ft.Page):
             show_toast("Save settings after the active batch finishes.", is_error=True)
             return
         try:
-            config.set("general", "download_dir", cfg_dl_dir.value.strip())
-            config.set("general", "concurrent_downloads", int(cfg_concurrency.value))
-            config.set("general", "notifications", cfg_notifications.value)
-            config.set("general", "play_sound", cfg_notifications.value)
-            config.set("general", "organize_by_backend", cfg_organize_backend.value)
-            config.set("general", "organize_by_site", cfg_organize_site.value)
-
-            proxy_val = cfg_proxy.value.strip() if cfg_proxy.value else None
-            config.set("network", "proxy", proxy_val)
-
-            config.set("yt_dlp", "preferred_resolution", cfg_ytdlp_res.value)
-            config.set("yt_dlp", "sponsorblock", cfg_ytdlp_sponsor.value)
-            config.set("gallery_dl", "fallback_browser_cookies", cfg_gdl_cookies.value)
-            config.set("terabox_dl", "ndus_cookie", cfg_terabox_ndus.value.strip())
-            config.set("telegram_dl", "api_id", cfg_tg_api_id.value.strip())
-            config.set("telegram_dl", "api_hash", cfg_tg_api_hash.value.strip())
-
-            config.save()
+            await run_blocking(config.update_many, {
+                "general.download_dir": cfg_dl_dir.value.strip(),
+                "general.concurrent_downloads": int(cfg_concurrency.value),
+                "general.notifications": cfg_notifications.value,
+                "general.play_sound": cfg_notifications.value,
+                "general.organize_by_backend": cfg_organize_backend.value,
+                "general.organize_by_site": cfg_organize_site.value,
+                "network.proxy": cfg_proxy.value.strip() if cfg_proxy.value else None,
+                "yt_dlp.preferred_resolution": cfg_ytdlp_res.value,
+                "yt_dlp.sponsorblock": cfg_ytdlp_sponsor.value,
+                "gallery_dl.fallback_browser_cookies": cfg_gdl_cookies.value,
+                "terabox_dl.ndus_cookie": cfg_terabox_ndus.value.strip(),
+                "telegram_dl.api_id": cfg_tg_api_id.value.strip(),
+                "telegram_dl.api_hash": cfg_tg_api_hash.value.strip(),
+            })
+            if is_downloading:
+                # A watcher-triggered download started while we saved. Keep the
+                # active dispatcher/backends intact; the new settings apply on
+                # the next launch (or next explicit save when idle).
+                show_toast("Settings saved. Restart to apply them to the active download.", is_success=True)
+                return
             for backend in router.backends.values():
                 if hasattr(backend, 'close'):
                     await backend.close()
@@ -1329,31 +1420,27 @@ async def main(page: ft.Page):
     # ----------------------------------------------------
     # Clipboard Auto-Watcher Task
     # ----------------------------------------------------
-    async def clipboard_watcher_loop():
-        nonlocal clipboard_watcher_running
-        watcher = ClipboardWatcher(poll_interval=0.4, play_sound=config.notifications_enabled)
-        show_toast("Clipboard Auto-Watcher is now ACTIVE. Copied media links will download automatically.", is_success=True)
+    def _on_watcher_urls(new_urls: List[str]) -> None:
+        new_urls = filter_safe_urls(new_urls)
+        if not new_urls:
+            return
+        show_toast(f"Detected copied link: {new_urls[0]}", is_success=True)
+        asyncio.create_task(trigger_download(new_urls))
 
-        try:
-            while not clipboard_stop_event.is_set():
-                new_urls = watcher.poll_new_urls()
-                if new_urls:
-                    show_toast(f"Detected copied link: {new_urls[0]}", is_success=True)
-                    asyncio.create_task(trigger_download(new_urls))
-                await asyncio.sleep(0.4)
-        except asyncio.CancelledError:
-            pass
-        finally:
-            clipboard_watcher_running = False
+    watcher_controller = ClipboardWatcherController(
+        watcher_factory=lambda: ClipboardWatcher(
+            poll_interval=0.4, play_sound=config.notifications_enabled
+        ),
+        on_urls=_on_watcher_urls,
+        poll_interval=0.4,
+    )
 
     async def on_watcher_switch_change(e):
-        nonlocal clipboard_watcher_running, clipboard_stop_event
         if watcher_switch.value:
-            clipboard_watcher_running = True
-            clipboard_stop_event.clear()
-            asyncio.create_task(clipboard_watcher_loop())
+            if await watcher_controller.start():
+                show_toast("Clipboard Auto-Watcher is now ACTIVE. Copied media links will download automatically.", is_success=True)
         else:
-            clipboard_stop_event.set()
+            await watcher_controller.stop()
             show_toast("Clipboard Auto-Watcher stopped.")
 
     watcher_switch.on_change = on_watcher_switch_change
@@ -1394,7 +1481,7 @@ async def main(page: ft.Page):
     )
 
     async def close_downloads(e=None):
-        clipboard_stop_event.set()
+        await watcher_controller.shutdown()
         tasks = list(active_download_tasks)
         for task in tasks:
             task.cancel()
@@ -1414,8 +1501,8 @@ async def main(page: ft.Page):
 
     # Initial UI state sync
     update_detected_engines()
-    update_queue_stats_ui()
-    update_archive_table_ui()
+    await update_queue_stats_ui()
+    await update_archive_table_ui()
 
     # Assemble Main Page
     page.add(

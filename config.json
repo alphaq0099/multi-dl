@@ -8,7 +8,8 @@
         "auto_detect_backend": true,
         "retry_failed_attempts": 3,
         "notifications": false,
-        "play_sound": false
+        "play_sound": false,
+        "min_free_space_mb": 500
     },
     "archive": {
         "enabled": true,
@@ -52,16 +53,13 @@
         "cookies_from_browser": null,
         "fallback_browser_cookies": "firefox",
         "sleep_request": 0.0,
-        "retries": 3
+        "retries": 3,
+        "enable_failover_to_cyberdrop": true,
+        "enable_failover_to_ytdlp": true
     },
     "cyberdrop_dl": {
-        "max_simultaneous": 5,
-        "use_domain_subfolders": true,
         "config_file": "configs/cyberdrop-dl.json",
-        "executable_path": "cyberdrop-dl",
-        "include_audio": true,
-        "include_video": true,
-        "include_images": true
+        "executable_path": "cyberdrop-dl"
     },
     "telegram_dl": {
         "api_id": "",
@@ -93,7 +91,8 @@
         "proxy": null,
         "rate_limit": null,
         "timeout": 30,
-        "user_agent": null
+        "user_agent": null,
+        "allow_private_hosts": false
     },
     "engine_limits": {
         "yt-dlp": 2,

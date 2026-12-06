@@ -1,0 +1,24 @@
+[tool.ruff]
+target-version = "py310"
+line-length = 140
+extend-exclude = [
+    ".venv",
+    "tools",
+    "downloads",
+    "data",
+    "anypic",
+]
+
+[tool.ruff.lint]
+# Conservative baseline: correctness rules only. The ratchet script tracks the
+# current count so it can only go down.
+select = ["E4", "E7", "E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+# Entry points and two backends run console/env setup before importing core
+# modules on purpose; E402 is intentional there.
+"multi-dl.py" = ["E402"]
+"multi-dl-gui.py" = ["E402"]
+"backends/telegram_backend.py" = ["E402"]
+"backends/terabox_backend.py" = ["E402"]
+"backends/cyberdrop_backend.py" = ["E402"]

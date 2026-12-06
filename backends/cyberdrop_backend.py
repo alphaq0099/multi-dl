@@ -12,6 +12,7 @@ Features:
 import asyncio
 from functools import wraps
 from dataclasses import replace
+import logging
 import tempfile
 import subprocess
 import json
@@ -26,8 +27,10 @@ import urllib.request
 import uuid
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+logger = logging.getLogger(__name__)
 
 from backends.base import BaseBackend
+from core.backend_config import load_modular_config
 from core.exceptions import DownloadFailedError, EngineNotFoundError
 from core.models import ArchiveEntry, DownloadProgress, DownloadTask, MediaType
 from core.storage import async_file_lock
@@ -47,21 +50,8 @@ def exclusive_destination(method):
                     return await method(self, task, *args, **kwargs)
             return await method(self, task, *args, **kwargs)
     return wrapped
+from core.media import detect_media_type as _detect_media_type
 from core.terminal import Style
-
-
-def _detect_media_type(filename: str) -> MediaType:
-    """Infers MediaType enum from filename extension."""
-    ext = Path(filename).suffix.lower()
-    if ext in (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg", ".tiff"):
-        return MediaType.IMAGE
-    if ext in (".mp4", ".mkv", ".webm", ".avi", ".mov", ".flv", ".wmv", ".m4v"):
-        return MediaType.VIDEO
-    if ext in (".mp3", ".m4a", ".flac", ".ogg", ".wav", ".aac", ".opus"):
-        return MediaType.AUDIO
-    if ext in (".zip", ".rar", ".7z", ".tar", ".gz", ".pdf", ".txt", ".cbz", ".cbr"):
-        return MediaType.DOCUMENT
-    return MediaType.UNKNOWN
 
 
 def _probe_file_size(url: str, proxy=None) -> Tuple[Optional[int], Optional[int]]:
@@ -187,6 +177,36 @@ def _query_cdl_db_size(filename: Optional[str] = None, url: Optional[str] = None
 
 
 
+def _clean_cyberdrop_error(lines: List[str]) -> str:
+    """Filter out exit boilerplate and extract meaningful cyberdrop error lines."""
+    ignore_substrings = (
+        "checking for updates",
+        "a new version is available",
+        "closing program",
+        "finished downloading",
+        "download directory:",
+        "completed in",
+        "enjoy :)",
+        "------------------------------",
+    )
+    meaningful = [
+        stripped for line in lines
+        if (stripped := line.strip()) and not any(sub in stripped.lower() for sub in ignore_substrings)
+    ]
+    priority_lines = [
+        line for line in meaningful
+        if line.startswith("ERROR")
+        or line.startswith("CRITICAL")
+        or "insufficient free space" in line.lower()
+        or "download failed" in line.lower()
+    ]
+    if priority_lines:
+        return "\n".join(priority_lines[-5:])
+    if meaningful:
+        return "\n".join(meaningful[-5:])
+    return "Process exited without reporting detailed error."
+
+
 class CyberdropDlBackend(BaseBackend):
     """
     Subprocess-based cyberdrop-dl adapter for MULTI_DOWNLOADER.
@@ -210,21 +230,10 @@ class CyberdropDlBackend(BaseBackend):
 
     def _load_modular_config(self) -> None:
         """Loads and merges options from configs/cyberdrop-dl.json if present."""
-        cfg_path_str = self.config.get("config_file", "configs/cyberdrop-dl.json")
-        cfg_path = Path(cfg_path_str)
-        if not cfg_path.is_absolute():
-            project_root = Path(__file__).resolve().parent.parent
-            cfg_path = project_root / cfg_path
-
-        if cfg_path.exists():
-            try:
-                with open(cfg_path, "r", encoding="utf-8") as f:
-                    data = json.load(f)
-                    for k, v in data.items():
-                        if not k.startswith("//") and k not in self.config:
-                            self.config[k] = v
-            except Exception:
-                pass
+        load_modular_config(
+            self.config, "configs/cyberdrop-dl.json",
+            override_empty=False, label="cyberdrop-dl",
+        )
 
     def _resolve_executable(self) -> List[str]:
         """
@@ -344,10 +353,10 @@ class CyberdropDlBackend(BaseBackend):
                                 shutil.move(str(child), str(directory / f"{stem}_{counter}{suffix}"))
                     try:
                         shutil.rmtree(str(item), ignore_errors=True)
-                    except Exception:
-                        pass
-        except Exception:
-            pass
+                    except OSError as exc:
+                        logger.warning("Could not remove loose-files folder %s: %s", item, exc)
+        except OSError as exc:
+            logger.warning("Could not flatten loose files in %s: %s", directory, exc)
 
     def _deduplicate_domain_folder(self, directory: Path) -> None:
         """
@@ -382,10 +391,46 @@ class CyberdropDlBackend(BaseBackend):
                             shutil.move(str(child), str(directory / f"{stem}_{counter}{suffix}"))
                 try:
                     shutil.rmtree(str(dup), ignore_errors=True)
-                except Exception:
-                    pass
-        except Exception:
-            pass
+                except OSError as exc:
+                    logger.warning("Could not remove duplicate domain folder %s: %s", dup, exc)
+        except OSError as exc:
+            logger.warning("Could not de-duplicate domain folder in %s: %s", directory, exc)
+
+    async def _failover_to_gallery(
+        self,
+        task: DownloadTask,
+        out_dir: Path,
+        progress_callback: Optional[Callable[[DownloadProgress], None]],
+        *,
+        reason: str,
+    ) -> Optional[ArchiveEntry]:
+        """Run the gallery-dl fallback once, or return None when it is unavailable.
+
+        All cyberdrop fallback decisions go through here so direct-API and
+        dispatcher paths share the same guards and task construction.
+        """
+        if not self.config.get("enable_failover_to_gallerydl", True):
+            return None
+        if task.options.get("_is_failover") or task.options.get("_managed_failover"):
+            return None
+        from backends.gallerydl_backend import GalleryDlBackend
+        from core.router import URLRouter
+        gdl = GalleryDlBackend()
+        if not gdl.can_handle(task.url):
+            return None
+        print(f"\n{Style.tag('🔄', 'FAILOVER', Style.YELLOW)} cyberdrop-dl {reason} encountered.")
+        print(f"{Style.tag('⚙️', 'FAILOVER', Style.CYAN)} Attempting automatic fallback with {Style.engine_badge('gallery-dl')}...")
+        host_id = URLRouter.get_host_identifier(task.url, self.name)
+        failover_dir = str(out_dir.parent) if out_dir.name.lower() == host_id.lower() else str(out_dir)
+        failover_opts = dict(task.options)
+        failover_opts["_is_failover"] = True
+        failover_task = DownloadTask(
+            url=task.url,
+            backend="gallery-dl",
+            output_dir=failover_dir,
+            options=failover_opts,
+        )
+        return await gdl.download(failover_task, progress_callback=progress_callback)
 
     @exclusive_destination
     async def download(
@@ -404,22 +449,10 @@ class CyberdropDlBackend(BaseBackend):
         out_dir.mkdir(parents=True, exist_ok=True)
 
         if not self.is_installed():
-            # Check if gallery-dl can handle it as an automatic failover
-            if self.config.get("enable_failover_to_gallerydl", True) and not task.options.get("_managed_failover"):
-                from backends.gallerydl_backend import GalleryDlBackend
-                from core.router import URLRouter
-                gdl = GalleryDlBackend()
-                if gdl.can_handle(task.url):
-                    host_id = URLRouter.get_host_identifier(task.url, self.name)
-                    failover_dir = str(out_dir.parent) if out_dir.name.lower() == host_id.lower() else str(out_dir)
-                    failover_task = DownloadTask(
-                        url=task.url,
-                        backend="gallery-dl",
-                        output_dir=failover_dir,
-                        options=task.options,
-                    )
-                    return await gdl.download(failover_task, progress_callback=progress_callback)
-
+            fallback = await self._failover_to_gallery(
+                task, out_dir, progress_callback, reason="not installed")
+            if fallback is not None:
+                return fallback
             raise EngineNotFoundError(
                 "cyberdrop-dl is not installed on this system.\n"
                 "To install it into your virtual environment, run:\n"
@@ -436,8 +469,13 @@ class CyberdropDlBackend(BaseBackend):
             "--ui", "disabled",
             "--no-stats",
             "--no-print-traffic",
+            "--no-update-check",
             "--download-folder", str(out_dir),
         ]
+
+        min_free_space = self.config.get("min_free_space", "50MB")
+        if min_free_space:
+            cmd.extend(["--min-free-space", str(min_free_space)])
         state = task.options.get('_native_state')
         if state:
             cmd.extend(['--database-file', str(Path(state) / 'history.db'),
@@ -509,7 +547,6 @@ class CyberdropDlBackend(BaseBackend):
         stdout_lines: List[str] = []
         failover_detected = False
         unsupported_detected = False
-        already_skipped = False
 
         # Setup UTF-8 subprocess environment
         sub_env = dict(os.environ)
@@ -689,7 +726,6 @@ class CyberdropDlBackend(BaseBackend):
                         target_info = line.split("Scraping", 1)[-1].strip() if "Scraping" in line else line
                         print(f"{Style.tag('🔍', 'SCRAPING', Style.CYAN)} {Style.dim(target_info)}")
                 elif "skipping" in lower_line and ("hash" in lower_line or "already" in lower_line):
-                    already_skipped = True
                     if not quiet:
                         print(f"{Style.tag('⚠️', 'SKIPPED', Style.YELLOW)} {Style.dim('File already downloaded in database')}")
 
@@ -720,68 +756,40 @@ class CyberdropDlBackend(BaseBackend):
                             if p not in before_state or before_state[p] != (p.stat().st_size, p.stat().st_mtime_ns)],
                            key=lambda p: p.stat().st_mtime)
 
-        # ── Automatic Failover Check ──
-        if not new_files and (proc.returncode != 0 or failover_detected or unsupported_detected):
-            if self.config.get("enable_failover_to_gallerydl", True) and not task.options.get("_is_failover") and not task.options.get("_managed_failover"):
-                from backends.gallerydl_backend import GalleryDlBackend
-                from core.router import URLRouter
-                gdl = GalleryDlBackend()
-                if gdl.can_handle(task.url):
-                    print(f"\n{Style.tag('🔄', 'FAILOVER', Style.YELLOW)} cyberdrop-dl locker error encountered.")
-                    print(f"{Style.tag('⚙️', 'FAILOVER', Style.CYAN)} Attempting automatic fallback with {Style.engine_badge('gallery-dl')}...")
-                    host_id = URLRouter.get_host_identifier(task.url, self.name)
-                    failover_dir = str(out_dir.parent) if out_dir.name.lower() == host_id.lower() else str(out_dir)
-                    failover_opts = dict(task.options)
-                    failover_opts["_is_failover"] = True
-                    failover_task = DownloadTask(
-                        url=task.url,
-                        backend="gallery-dl",
-                        output_dir=failover_dir,
-                        options=failover_opts,
-                    )
-                    return await gdl.download(failover_task, progress_callback=progress_callback)
+        # ── Zero-file outcome ──
+        # A clean exit with no new files means the album was already complete or
+        # empty: report SKIPPED, not FAILED. Only an actual engine error makes it
+        # a failover/failure. This removes dependence on stdout "skipping" wording.
+        if not new_files:
+            if proc.returncode != 0 or failover_detected or unsupported_detected:
+                fallback = await self._failover_to_gallery(
+                    task, out_dir, progress_callback, reason="locker error")
+                if fallback is not None:
+                    return fallback
+                raise DownloadFailedError(
+                    f"cyberdrop-dl download failed:\n{_clean_cyberdrop_error(stdout_lines)}")
+            return ArchiveEntry(
+                id=str(uuid.uuid4()),
+                url=task.url,
+                file_path=str(out_dir.resolve()),
+                file_name="cyberdrop-dl",
+                file_hash=None,
+                file_size=0,
+                backend=self.name,
+                source_site="cyberdrop",
+                media_type=MediaType.IMAGE,
+                metadata={"all_skipped": True},
+            )
 
-            err_details = "\n".join(stdout_lines[-5:]) if stdout_lines else "Process exited with code 1"
-            raise DownloadFailedError(f"cyberdrop-dl download failed:\n{err_details}")
-
-        # Partial failure recovery: some files transferred but download errors occurred on others
-        if new_files and (proc.returncode != 0 or failover_detected) and self.config.get("enable_failover_to_gallerydl", True) and not task.options.get("_is_failover") and not task.options.get("_managed_failover"):
-            from backends.gallerydl_backend import GalleryDlBackend
-            from core.router import URLRouter
-            gdl = GalleryDlBackend()
-            if gdl.can_handle(task.url):
-                print(f"\n{Style.tag('⚠️', 'PARTIAL ERROR', Style.YELLOW)} cyberdrop-dl dropped files during batch/album download.")
-                print(f"{Style.tag('⚙️', 'FAILOVER', Style.CYAN)} Passing to {Style.engine_badge('gallery-dl')} to ensure all files are completely retrieved...")
-                host_id = URLRouter.get_host_identifier(task.url, self.name)
-                failover_dir = str(out_dir.parent) if out_dir.name.lower() == host_id.lower() else str(out_dir)
-                failover_opts = dict(task.options)
-                failover_opts["_is_failover"] = True
-                failover_task = DownloadTask(
-                    url=task.url,
-                    backend="gallery-dl",
-                    output_dir=failover_dir,
-                    options=failover_opts,
-                )
-                return await gdl.download(failover_task, progress_callback=progress_callback)
+        # Partial failure recovery: some files transferred but errors occurred on others
+        if new_files and (proc.returncode != 0 or failover_detected):
+            fallback = await self._failover_to_gallery(
+                task, out_dir, progress_callback, reason="partial download errors")
+            if fallback is not None:
+                return fallback
 
         if proc.returncode != 0 or failover_detected:
             raise DownloadFailedError('Cyberdrop reported an incomplete download; completed files were preserved.')
-
-        if not new_files:
-            if already_skipped:
-                return ArchiveEntry(
-                    id=str(uuid.uuid4()),
-                    url=task.url,
-                    file_path=str(out_dir.resolve()),
-                    file_name="cyberdrop-dl",
-                    file_hash=None,
-                    file_size=0,
-                    backend=self.name,
-                    source_site="cyberdrop",
-                    media_type=MediaType.IMAGE,
-                    metadata={"all_skipped": True},
-                )
-            raise DownloadFailedError("cyberdrop-dl completed but no downloaded files were found.")
 
         primary_file = new_files[0]
         total_size = sum(f.stat().st_size for f in new_files if f.exists())

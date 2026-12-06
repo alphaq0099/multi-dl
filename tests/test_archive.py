@@ -278,3 +278,9 @@ async def test_dispatcher_does_not_skip_container_even_if_in_archive(tmp_path: P
     mock_backend.download.assert_called_once()
     assert success is True
     assert skipped is False
+
+def test_archive_connection_uses_wal_and_busy_timeout(tmp_path):
+    archive = ArchiveManager(tmp_path / "archive.db")
+    with archive._get_connection() as conn:
+        assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
+        assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 15000

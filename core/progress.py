@@ -1,11 +1,6 @@
 """Shared transfer stages for terminal and desktop progress adapters."""
 import re
 
-PHASE_LABELS = {
-    'waiting': 'Waiting', 'resolving': 'Fetching metadata',
-    'downloading': 'Downloading', 'processing': 'Processing',
-}
-
 
 def infer_phase(message=None, downloaded=None, speed=None, previous='waiting'):
     message = (message or '').lower()

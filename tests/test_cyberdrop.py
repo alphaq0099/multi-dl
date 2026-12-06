@@ -11,6 +11,12 @@ from core.models import DownloadTask, MediaType
 from core.router import URLRouter
 
 
+@pytest.fixture(autouse=True)
+def _assume_cyberdrop_installed(monkeypatch):
+    """Tests mock the subprocess; do not depend on a host-wide cyberdrop-dl install."""
+    monkeypatch.setattr(CyberdropDlBackend, "is_installed", lambda self: True)
+
+
 def test_cyberdrop_can_handle():
     backend = CyberdropDlBackend()
 
@@ -238,6 +244,8 @@ async def test_cyberdrop_command_flags(monkeypatch, tmp_path):
     assert "--delete-empty-folders" in executed_cmd
     assert "--rate-limit" in executed_cmd
     assert "15" in executed_cmd
+    assert "--no-update-check" in executed_cmd
+    assert "--min-free-space" in executed_cmd
 
 
 def test_router_gallerydl_primary_lockers():
@@ -257,6 +265,28 @@ def test_router_gallerydl_primary_lockers():
     # Non-gallerydl hosts should route to cyberdrop-dl
     assert router.route("https://saint.to/video/123").name == "cyberdrop-dl"
     assert router.route("https://mega.nz/file/123#abc").name == "cyberdrop-dl"
+
+
+@pytest.mark.asyncio
+async def test_cyberdrop_not_installed_fails_over(monkeypatch, tmp_path):
+    monkeypatch.setattr(CyberdropDlBackend, "is_installed", lambda self: False)
+    backend = CyberdropDlBackend({"enable_failover_to_gallerydl": True})
+    task = DownloadTask(
+        url="https://pixeldrain.com/u/sample",
+        backend="cyberdrop-dl",
+        output_dir=str(tmp_path),
+    )
+
+    mock_entry = MagicMock(file_path=str(tmp_path / "fallback.mp4"), backend="gallery-dl")
+    mock_gdl_instance = MagicMock()
+    mock_gdl_instance.can_handle.return_value = True
+    mock_gdl_instance.download = AsyncMock(return_value=mock_entry)
+
+    with patch("backends.gallerydl_backend.GalleryDlBackend", return_value=mock_gdl_instance):
+        result = await backend.download(task)
+
+    assert result.backend == "gallery-dl"
+    mock_gdl_instance.download.assert_called_once()
 
 
 @pytest.mark.asyncio
@@ -295,6 +325,91 @@ async def test_cyberdrop_partial_failure_triggers_gallerydl_failover(monkeypatch
         result = await backend.download(task)
         assert result.backend == "gallery-dl"
         mock_gdl_instance.download.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_cyberdrop_zero_files_clean_exit_is_skipped(monkeypatch, tmp_path):
+    backend = CyberdropDlBackend({"enable_failover_to_gallerydl": True})
+    task = DownloadTask(
+        url="https://hotpic.cc/album/sample123",
+        backend="cyberdrop-dl",
+        output_dir=str(tmp_path),
+    )
+
+    mock_proc = MagicMock()
+    mock_proc.returncode = 0
+    mock_proc.stdout.readline = AsyncMock(side_effect=[
+        b"INFO Scraping https://hotpic.cc/album/sample123\n",
+        b"INFO Finished downloading. Enjoy :)\n",
+        b"",
+    ])
+    mock_proc.wait = AsyncMock()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=mock_proc))
+
+    mock_gdl_instance = MagicMock()
+    mock_gdl_instance.can_handle.return_value = True
+    mock_gdl_instance.download = AsyncMock()
+
+    with patch("backends.gallerydl_backend.GalleryDlBackend", return_value=mock_gdl_instance):
+        result = await backend.download(task)
+
+    # A clean exit with no new files is an already-complete/empty album, not a failure.
+    assert result.backend == "cyberdrop-dl"
+    assert result.metadata["all_skipped"] is True
+    mock_gdl_instance.download.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_cyberdrop_zero_files_with_error_triggers_gallerydl_failover(monkeypatch, tmp_path):
+    backend = CyberdropDlBackend({"enable_failover_to_gallerydl": True})
+    task = DownloadTask(
+        url="https://hotpic.cc/album/sample123",
+        backend="cyberdrop-dl",
+        output_dir=str(tmp_path),
+    )
+
+    mock_proc = MagicMock()
+    mock_proc.returncode = 1
+    mock_proc.stdout.readline = AsyncMock(side_effect=[
+        b"INFO Scraping https://hotpic.cc/album/sample123\n",
+        b"ERROR Download failed: locker unavailable\n",
+        b"",
+    ])
+    mock_proc.wait = AsyncMock()
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", AsyncMock(return_value=mock_proc))
+
+    mock_gdl_instance = MagicMock()
+    mock_gdl_instance.can_handle.return_value = True
+    mock_entry = MagicMock(file_path=str(tmp_path / "fallback.mp4"), backend="gallery-dl")
+    mock_gdl_instance.download = AsyncMock(return_value=mock_entry)
+
+    with patch("backends.gallerydl_backend.GalleryDlBackend", return_value=mock_gdl_instance):
+        result = await backend.download(task)
+
+    assert result.backend == "gallery-dl"
+    mock_gdl_instance.download.assert_called_once()
+
+
+def test_clean_cyberdrop_error():
+    from backends.cyberdrop_backend import _clean_cyberdrop_error
+
+    noisy_lines = [
+        "INFO Starting CDL...",
+        "ERROR Download Failed: (Insufficient Free Space)",
+        "INFO Checking for updates...",
+        "WARNING A new version is available: 10.16.0",
+        "INFO ------------------------------",
+        "INFO Closing program...",
+        "INFO Finished downloading. Enjoy :)",
+    ]
+    cleaned = _clean_cyberdrop_error(noisy_lines)
+    assert "Insufficient Free Space" in cleaned
+    assert "Checking for updates" not in cleaned
+    assert "Closing program" not in cleaned
+    assert "Enjoy :)" not in cleaned
+
 
 
 

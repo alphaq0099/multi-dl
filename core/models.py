@@ -15,7 +15,6 @@ class TaskStatus(str, Enum):
     DOWNLOADING = "downloading"
     COMPLETED = "completed"
     FAILED = "failed"
-    PAUSED = "paused"
     SKIPPED = "skipped"
 
 

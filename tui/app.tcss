@@ -1,7 +1,7 @@
 Screen {
     background: #0f0e13;
     color: #d7d3e2;
-    padding: 1 2;
+    padding: 0 1;
     scrollbar-color: #3a3a48;
     scrollbar-background: #101014;
     scrollbar-color-hover: #5a5a6e;
@@ -13,45 +13,62 @@ Screen {
     height: 1fr;
     border: round #3a2f52;
     background: #15141b;
-    padding: 0 1;
 }
 
-#topbar {
+#header-row {
     height: auto;
-    padding: 1 2;
-    margin: 0 0 1 0;
-    background: #1a1922;
+    padding: 0 2;
     border: round #3a2f52;
+    background: transparent;
 }
-#wordmark { height: 1; }
-#diagnostics { height: 1; color: #8b8799; }
+#wordmark {
+    width: auto;
+    height: 5;
+}
+#header-meta {
+    width: 1fr;
+    height: auto;
+    padding: 0 0 0 2;
+    content-align: left middle;
+}
+#version { height: 1; }
+#diagnostics { height: auto; color: #8b8799; }
 
-TabbedContent { height: 1fr; }
-TabbedContent Tabs {
-    background: #1a1922;
-    border: round #3a2f52;
+#tabbar {
     height: 3;
     padding: 0 1;
-    margin-bottom: 1;
+    border: round #3a2f52;
+    background: transparent;
 }
-TabbedContent Tab {
+#tabs {
+    width: 1fr;
+    height: 1;
+    border: none;
+    background: transparent;
+}
+Tab {
+    height: 1;
+    padding: 0 2;
     background: transparent;
     color: #a7a2b5;
-    padding: 0 2;
-    height: 1;
 }
-TabbedContent Tab.-active {
+Tab.-active {
     background: #2a2340;
     color: #e6ddff;
     text-style: bold;
 }
-
-ContentSwitcher {
-    border: round #3a2f52;
-    background: #15141b;
-    height: 1fr;
+#quit-hint {
+    width: auto;
+    padding: 0 1 0 2;
+    content-align: right middle;
 }
-TabPane { height: 1fr; }
+
+#content {
+    height: 1fr;
+    border: round #3a2f52;
+    background: transparent;
+}
+.tab-pane { height: 1fr; }
 
 .pane { padding: 1 2; }
 .page-title {
@@ -76,9 +93,9 @@ TabPane { height: 1fr; }
 
 #link-input {
     height: 5;
-    margin: 1 0;
+    margin: 0 0 1 0;
     border: round #7a5cf0;
-    background: #14131a;
+    background: transparent;
     padding: 0 1;
 }
 #link-input:focus { border: round #a78bfa; }
@@ -88,7 +105,7 @@ Button {
     min-width: 0;
     padding: 0 2;
     border: solid #6b4fae;
-    background: #17161d;
+    background: transparent;
     color: #c9b8ff;
 }
 Button:hover {
@@ -96,7 +113,7 @@ Button:hover {
     border: solid #8b6fd8;
 }
 Button.-primary {
-    background: #17161d;
+    background: transparent;
     color: #f0eaff;
     border: solid #a78bfa;
     text-style: bold;
@@ -105,7 +122,6 @@ Button.-primary:hover { background: #241f33; }
 
 #bottom {
     height: 3;
-    margin-top: 1;
 }
 #status-left {
     width: 1fr;
@@ -122,7 +138,7 @@ Button.-primary:hover { background: #241f33; }
     min-width: 14;
     padding: 0 1;
     border: round #6b4fae;
-    background: #1a1922;
+    background: transparent;
     color: #c9b8ff;
 }
 #btn-watch.on { color: #34d399; }
@@ -192,7 +208,12 @@ AdvancedOptions, LogsScreen { align: center middle; }
     background: #15141b;
     border: round #6b4fae;
 }
-#logs-modal { height: 1fr; border: none; scrollbar-color: #3a3a48; scrollbar-background: #101014; }
+#logs-modal {
+    height: 1fr;
+    border: none;
+    scrollbar-color: #3a3a48;
+    scrollbar-background: #101014;
+}
 .modal-title {
     text-style: bold;
     color: #efeaf7;

@@ -30,8 +30,9 @@ from textual.widgets import (
     ProgressBar,
     RichLog,
     Static,
-    TabbedContent,
-    TabPane,
+    Tab,
+    Tabs,
+    ContentSwitcher,
     TextArea,
 )
 
@@ -65,6 +66,15 @@ TUI_THEME = Theme(
 
 MUTED = "#8b8b99"
 DIM = "#6f6f7d"
+
+# 5-row FIGlet "3x5" rendering of MULTI_DOWNLOADER, pixels as block glyphs.
+_LOGO_LINES = [
+    "█ █ █ █ █   ███ ███     ██   █  █ █ ███ █    █   █  ██  ███ ██",
+    "███ █ █ █    █   █      █ █ █ █ █ █ █ █ █   █ █ █ █ █ █ █   █ █",
+    "███ █ █ █    █   █      █ █ █ █ ███ █ █ █   █ █ ███ █ █ ██  ██",
+    "█ █ █ █ █    █   █      █ █ █ █ ███ █ █ █   █ █ █ █ █ █ █   █ █",
+    "█ █ ███ ███  █  ███ ███ ██   █  █ █ █ █ ███  █  █ █ ██  ███ █ █",
+]
 
 
 class QueueLogHandler(logging.Handler):
@@ -211,15 +221,6 @@ class DownloadCard(Container):
         self.query_one(f"#dl-status-{sid}", Static).update(status)
 
 
-def _gradient(text: str, start: tuple[int, int, int], end: tuple[int, int, int]) -> Text:
-    out = Text()
-    total = max(1, len(text) - 1)
-    for index, char in enumerate(text):
-        mix = index / total
-        rgb = tuple(round(start[i] + (end[i] - start[i]) * mix) for i in range(3))
-        out.append(char, style=f"bold #{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x}")
-    return out
-
 
 class MultiDlTui(App[None]):
     TITLE = "MULTI_DOWNLOADER"
@@ -281,21 +282,35 @@ class MultiDlTui(App[None]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="frame"):
-            with Vertical(id="topbar"):
+            with Horizontal(id="header-row"):
                 yield Static(self._wordmark(), id="wordmark")
-                yield Static(self._diagnostics(), id="diagnostics")
-            with TabbedContent(initial="tab-add"):
-                with TabPane("Add Links", id="tab-add"):
+                with Vertical(id="header-meta"):
+                    yield Static(self._version_line(), id="version")
+                    yield Static(self._diagnostics(), id="diagnostics")
+            with Horizontal(id="tabbar"):
+                yield Tabs(
+                    Tab("Add Links", id="nav-add"),
+                    Tab("Queue", id="nav-queue"),
+                    Tab("Downloads", id="nav-downloads"),
+                    Tab("Failed", id="nav-failed"),
+                    Tab("Archive", id="nav-archive"),
+                    Tab("Settings", id="nav-settings"),
+                    active="nav-add",
+                    id="tabs",
+                )
+                yield Static(self._quit_hint(), id="quit-hint")
+            with ContentSwitcher(initial="tab-add", id="content"):
+                with Vertical(id="tab-add", classes="tab-pane"):
                     yield from self._compose_add()
-                with TabPane("Queue", id="tab-queue"):
+                with Vertical(id="tab-queue", classes="tab-pane"):
                     yield from self._compose_queue()
-                with TabPane("Downloads", id="tab-downloads"):
+                with Vertical(id="tab-downloads", classes="tab-pane"):
                     yield from self._compose_downloads()
-                with TabPane("Failed", id="tab-failed"):
+                with Vertical(id="tab-failed", classes="tab-pane"):
                     yield from self._compose_failed()
-                with TabPane("Archive", id="tab-archive"):
+                with Vertical(id="tab-archive", classes="tab-pane"):
                     yield from self._compose_archive()
-                with TabPane("Settings", id="tab-settings"):
+                with Vertical(id="tab-settings", classes="tab-pane"):
                     yield from self._compose_settings()
             with Horizontal(id="bottom"):
                 yield Static("", id="status-left")
@@ -303,11 +318,22 @@ class MultiDlTui(App[None]):
                 yield Button("Watch: off", id="btn-watch")
 
     def _wordmark(self) -> Text:
+        colors = ["#efe9ff", "#d6c8ff", "#b9a2ff", "#9877f5", "#6d28d9"]
         mark = Text()
-        mark.append("⚡ ", style=f"bold {TUI_THEME.accent}")
-        mark.append_text(_gradient("MULTI_DOWNLOADER", (196, 181, 253), (109, 40, 217)))
-        mark.append(f"   v{self.config.get('version', '')}", style=f"dim {MUTED}")
+        for index, line in enumerate(_LOGO_LINES):
+            if index:
+                mark.append("\n")
+            mark.append(line, style=f"bold {colors[index]}")
         return mark
+
+    def _version_line(self) -> Text:
+        return Text(f"⚡ v{self.config.get('version', '')}", style=f"bold {TUI_THEME.accent}")
+
+    def _quit_hint(self) -> Text:
+        hint = Text()
+        hint.append("^q", style=f"bold {TUI_THEME.accent}")
+        hint.append(" Quit", style=MUTED)
+        return hint
 
     def _diagnostics(self) -> Text:
         ffmpeg = "ok" if shutil.which("ffmpeg") else "missing"
@@ -315,8 +341,7 @@ class MultiDlTui(App[None]):
         po = "auto" if self.config.get("yt_dlp", "auto_start_po_provider", True) else "off"
         download_dir = self.config.get("general", "download_dir", "downloads")
         return Text(
-            f"FFmpeg: {ffmpeg}   ·   Engines: {engines}   ·   "
-            f"PO token: {po}   ·   dir: {download_dir}",
+            f"FFmpeg: {ffmpeg}  ·  Engines: {engines}  ·  PO: {po}  ·  dir: {download_dir}",
             style=MUTED,
         )
 
@@ -419,12 +444,6 @@ class MultiDlTui(App[None]):
         bar = Text()
         bar.append("^p", style=f"bold {TUI_THEME.accent}")
         bar.append(" Commands", style=MUTED)
-        bar.append("     ")
-        bar.append("^l", style=f"bold {TUI_THEME.accent}")
-        bar.append(" Logs", style=MUTED)
-        bar.append("     ")
-        bar.append("^q", style=f"bold {TUI_THEME.accent}")
-        bar.append(" Quit", style=MUTED)
         return bar
 
     # ------------------------------------------------------------- lifecycle
@@ -717,7 +736,13 @@ class MultiDlTui(App[None]):
     # ------------------------------------------------------------- actions
 
     def action_activate(self, tab_id: str) -> None:
-        self.query_one(TabbedContent).active = tab_id
+        nav_id = "nav-" + tab_id.removeprefix("tab-")
+        self.query_one(Tabs).active = nav_id
+
+    def on_tabs_tab_activated(self, event: Tabs.TabActivated) -> None:
+        tab_id = event.tab.id or ""
+        if tab_id.startswith("nav-"):
+            self.query_one(ContentSwitcher).current = "tab-" + tab_id[4:]
 
     def action_focus_input(self) -> None:
         self.action_activate("tab-add")

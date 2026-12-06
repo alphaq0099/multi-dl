@@ -3,7 +3,7 @@
 import asyncio
 
 import pytest
-from textual.widgets import DataTable, TabbedContent
+from textual.widgets import ContentSwitcher, DataTable, Tabs
 
 from core.archive import ArchiveManager
 from core.config import ConfigManager
@@ -53,11 +53,12 @@ async def test_tui_boots_and_switches_tabs(tmp_path):
     app, _queue = make_app(tmp_path)
     async with app.run_test(size=(120, 32)) as pilot:
         await pilot.pause()
-        tabs = app.query_one(TabbedContent)
-        assert tabs.active == "tab-add"
+        tabs = app.query_one(Tabs)
+        assert tabs.active == "nav-add"
         app.action_activate("tab-queue")
         await pilot.pause()
-        assert tabs.active == "tab-queue"
+        assert tabs.active == "nav-queue"
+        assert app.query_one(ContentSwitcher).current == "tab-queue"
 
 
 @pytest.mark.asyncio

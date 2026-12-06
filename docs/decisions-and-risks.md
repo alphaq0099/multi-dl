@@ -148,8 +148,9 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   agreed fields; **Failed** retries; **Archive** searches SQLite; **Settings** saves
   non-secret keys; **Logs** is a `Ctrl+L` modal fed by a bounded handler.
 - **Design language** matches the agreed reference: dark low-contrast surfaces, one
-  purple accent, floating labels, borderless tables, left-accent download cards, and a
-  coloured key bar. `support/tui_screenshot.py` regenerates previews from seeded state.
+  purple accent, floating labels, borderless tables, left-accent download cards, a
+  zero-gap rounded chrome, and a pixel block wordmark (FIGlet 3x5 art embedded, no
+  runtime dependency) with a per-row gradient. Quit sits in the tab bar; logs are Ctrl+L. `support/tui_screenshot.py` regenerates previews from seeded state.
 - **Desktop GUI is now maintenance-only** (feature work stops; it still works).
 - Known limitations (recorded): backend stdout prints can briefly overlay the alternate
   screen during failover; concurrency changes apply on the next batch; no pause (stop

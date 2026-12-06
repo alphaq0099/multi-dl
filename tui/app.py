@@ -269,7 +269,9 @@ class DownloadCard(Container):
 
     def compose(self) -> ComposeResult:
         sid = self.slot_id
-        yield Static("", id=f"dl-title-{sid}", classes="dl-title")
+        with Horizontal(classes="dl-head"):
+            yield Static("", id=f"dl-title-{sid}", classes="dl-title")
+            yield Static("", id=f"dl-count-{sid}", classes="dl-count")
         with Horizontal(classes="dl-metrics"):
             yield ProgressBar(total=100.0, show_eta=False, show_percentage=False,
                               id=f"dl-bar-{sid}", classes="dl-bar")
@@ -290,13 +292,12 @@ class DownloadCard(Container):
         self.add_class(f"engine-{slug}")
         host = (urlparse(slot.url).hostname or "").lower()
         title = slot.file_name or (slot.title if slot.title != slot.url else None) or slot.url
-        count = ""
-        if slot.total_files:
-            count = f"  [dim]{slot.file_index or 0}/{slot.total_files}[/]"
+        count = f"{slot.file_index or 0}/{slot.total_files}" if slot.total_files else ""
         self.query_one(f"#dl-title-{sid}", Static).update(
             f"[{color} bold]{escape(slot.backend or 'auto')}[/]  [dim]{escape(host)}[/]  "
-            f"{escape(title)}{count}"
+            f"{escape(title)}"
         )
+        self.query_one(f"#dl-count-{sid}", Static).update(count)
         percent = slot.percent
         self.query_one(f"#dl-bar-{sid}", ProgressBar).progress = percent or 0.0
         self.query_one(f"#dl-pct-{sid}", Static).update(

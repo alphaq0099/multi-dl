@@ -287,3 +287,26 @@ async def test_demo_mode_seeds_cards_without_downloads():
         assert any("PO-TOKEN" in status for status in statuses)
         assert app.run_dispatcher is False
         assert app._runner is None
+
+
+@pytest.mark.asyncio
+async def test_long_download_title_keeps_the_count_visible(tmp_path):
+    app, _queue = make_app(tmp_path)
+    long_name = "a-rather-long-file-name-that-keeps-going-" + "x" * 160 + ".mp4"
+    async with app.run_test(size=(90, 30)) as pilot:
+        await pilot.pause()
+        app.action_activate("tab-downloads")
+        await pilot.pause()
+        sid = app.tracker.assign_slot("long", "yt-dlp", "https://youtu.be/x")
+        app.tracker.update_slot(
+            sid, percent=10.0, phase="downloading", title=long_name,
+            file_name=long_name, file_index=2, total_files=9,
+        )
+        await app._refresh_downloads()
+        await pilot.pause()
+        card = app.query_one(".download-card")
+        title = card.query_one(".dl-title", Static)
+        count = card.query_one(".dl-count", Static)
+        assert str(count.content) == "2/9"
+        assert count.region.width > 0
+        assert title.region.right <= count.region.x

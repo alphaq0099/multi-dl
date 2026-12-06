@@ -216,7 +216,10 @@ DataTable > .datatable--hover { background: #1d1d26; }
     background: #1a1922;
     border-left: thick #a78bfa;
 }
-.dl-title { height: 1; }
+.dl-head { height: 1; width: 1fr; }
+.dl-title { width: 1fr; height: 1; text-wrap: nowrap; text-overflow: ellipsis; }
+.dl-count { width: auto; height: 1; padding-left: 1; content-align: right middle;
+            color: #8b8b99; }
 .dl-metrics { height: 1; width: 1fr; }
 .dl-bar { width: 1fr; min-width: 20; margin-right: 1; background: #262630; }
 .dl-pct { width: 8; margin-left: 1; content-align: right middle; text-style: bold; }

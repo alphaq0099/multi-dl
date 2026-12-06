@@ -62,8 +62,9 @@ Tab.-active {
 }
 .tab-pane { height: 1fr; }
 
-.pane { padding: 1 2; }
+.pane { padding: 0 2; }
 .hint { height: auto; color: #8b8799; }
+#add-preview { margin-top: 1; }
 .detail {
     height: auto;
     color: #8b8799;
@@ -72,14 +73,14 @@ Tab.-active {
 }
 .actions {
     height: auto;
-    margin-top: 1;
+    margin-top: 0;
     align-horizontal: right;
 }
 .actions Button { margin-left: 1; }
 
 #link-input {
     height: 5;
-    margin: 0 0 1 0;
+    margin: 0;
     border: round #7a5cf0;
     background: transparent;
     padding: 0 1;
@@ -180,7 +181,7 @@ VerticalScroll {
 .settings-row Input { width: 1fr; }
 .settings-row Checkbox { width: auto; height: 1; margin-top: 1; padding: 0; }
 
-AdvancedOptions, LogsScreen { align: center middle; }
+FilterOptions, LogsScreen { align: center middle; }
 #adv-box {
     width: 64;
     height: auto;

@@ -10,7 +10,7 @@ from core.config import ConfigManager
 from core.dispatcher import QueueDispatcher
 from core.models import ArchiveEntry, MediaType, TaskStatus
 from core.queue_manager import QueueManager
-from tui.app import MultiDlTui
+from tui.app import MultiDlTui, _classify_links
 
 
 def make_app(tmp_path, *, run_dispatcher=False):
@@ -69,6 +69,7 @@ async def test_tui_adds_public_links_and_blocks_private(tmp_path):
         added = await app._ingest(["https://example.com/a.jpg"], start_now=False)
         assert added == ["https://example.com/a.jpg"]
         assert queue.count_remaining() == 1
+        assert app._runner is None  # Add must not start the batch
 
         await app._refresh_queue()
         table = app.query_one("#queue-table", DataTable)
@@ -122,3 +123,9 @@ async def test_tui_runs_a_real_batch_through_the_dispatcher(tmp_path):
     items = queue.list_all()
     assert len(items) == 1
     assert items[0].status == TaskStatus.COMPLETED
+
+
+def test_filter_classification_matches_link_kind():
+    assert _classify_links(["https://i.redd.it/x.jpeg"]) == {"image"}
+    assert _classify_links(["https://www.youtube.com/watch?v=x"]) == {"video"}
+    assert _classify_links(["https://example.com/page"]) == {"unknown"}

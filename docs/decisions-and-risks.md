@@ -139,10 +139,11 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
 ### Wave 8 (2026-12-06): Textual TUI (real)
 - **`tui/app.py`** implements the tabbed terminal UI and `python multi-dl.py tui`:
   Add Links · Queue · Downloads · Failed · Archive · Settings (logs in a Ctrl+L modal).
-- **Add Links** validates/unwraps links with the shared guard, queues them in the real
-  `QueueManager`, and starts a quiet background `QueueDispatcher` runner with the
-  existing `GuiMultiBarTracker`; the input never blocks. Advanced options modal, Start
-  now (priority), Stop (cancel + requeue), Watch toggle (shared clipboard controller).
+- **Add Links** validates/unwraps links with the shared guard and queues them only when
+  the user presses **Add to Queue**; **Jump Queue** adds at priority and starts the quiet
+  background `QueueDispatcher` runner (with `GuiMultiBarTracker`). Nothing auto-starts.
+  **Filter** opens link-aware options (audio/video/images, resolution, force/no-archive);
+  Stop requeues; Watch toggles the shared clipboard controller.
 - **Queue** is a real table (`# Engine Link Status Destination`) with selected-item
   detail, start/remove/retry/clear actions. **Downloads** shows active cards with the
   agreed fields; **Failed** retries; **Archive** searches SQLite; **Settings** saves

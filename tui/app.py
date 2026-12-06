@@ -67,6 +67,28 @@ TUI_THEME = Theme(
 MUTED = "#8b8b99"
 DIM = "#6f6f7d"
 
+_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg", ".tiff"}
+_VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".avi", ".mov", ".flv", ".wmv", ".m4v"}
+_VIDEO_HOSTS = ("youtube.com", "youtu.be", "vimeo.com", "twitter.com", "x.com")
+
+
+def _classify_links(links: List[str]) -> set[str]:
+    kinds: set[str] = set()
+    for raw in links:
+        url = unwrap_media_url(raw)
+        parsed = urlparse(url)
+        ext = Path(parsed.path).suffix.lower()
+        host = (parsed.hostname or "").lower()
+        if host.startswith("www."):
+            host = host[4:]
+        if ext in _VIDEO_EXTS or any(host == h or host.endswith("." + h) for h in _VIDEO_HOSTS):
+            kinds.add("video")
+        elif ext in _IMAGE_EXTS:
+            kinds.add("image")
+        else:
+            kinds.add("unknown")
+    return kinds
+
 
 class QueueLogHandler(logging.Handler):
     """Collects log records for the Logs modal (CPython deque append is atomic)."""
@@ -83,25 +105,44 @@ class QueueLogHandler(logging.Handler):
         self.records.append((record.levelno, message))
 
 
-class AdvancedOptions(ModalScreen[Optional[Dict[str, Any]]]):
-    """Per-task options for the next add."""
+class FilterOptions(ModalScreen[Optional[Dict[str, Any]]]):
+    """Link-aware filters for the next Add / Jump Queue."""
+
+    def __init__(self, links: List[str]) -> None:
+        super().__init__()
+        self.links = links
+        self.kinds = _classify_links(links)
 
     BINDINGS = [("escape", "cancel", "Cancel")]
 
     def compose(self) -> ComposeResult:
+        kinds = self.kinds or {"unknown"}
+        has_video = bool(kinds & {"video", "unknown"})
+        has_image = bool(kinds & {"image", "unknown"})
+        detected = ", ".join(sorted(kinds)) if self.links else "no links"
         with Container(id="adv-box"):
-            yield Static("Advanced options", classes="modal-title")
-            yield Checkbox("Audio only", id="opt-audio", compact=True)
-            yield Checkbox("Video only", id="opt-video", compact=True)
-            yield Checkbox("Images only", id="opt-images", compact=True)
+            yield Static("Filter options", classes="modal-title")
+            yield Static(f"Detected: {detected}  ·  {len(self.links)} link(s)", classes="hint")
+            audio = Checkbox("Audio only", id="opt-audio", compact=True)
+            audio.disabled = not has_video
+            yield audio
+            video = Checkbox("Video only", id="opt-video", compact=True)
+            video.disabled = not has_video
+            yield video
+            images = Checkbox("Images only", id="opt-images", compact=True)
+            images.disabled = not has_image
+            yield images
             yield Checkbox("Force re-download", id="opt-force", compact=True)
             yield Checkbox("Skip archive (no-archive)", id="opt-no-archive", compact=True)
             with Horizontal(classes="adv-row"):
                 yield Label("Max resolution")
-                yield Input(placeholder="best / 1080p / 720p", id="opt-resolution")
+                resolution = Input(placeholder="best / 1080p / 720p", id="opt-resolution")
+                resolution.disabled = not has_video
+                yield resolution
+            yield Static("Filters apply to the next Add to Queue / Jump Queue.", classes="hint")
             with Horizontal(classes="actions"):
                 yield Button("Cancel", id="adv-cancel")
-                yield Button("Apply", id="adv-save", variant="primary")
+                yield Button("Apply filters", id="adv-save", variant="primary")
 
     def action_cancel(self) -> None:
         self.dismiss(None)
@@ -340,16 +381,16 @@ class MultiDlTui(App[None]):
 
     def _compose_add(self) -> ComposeResult:
         with Vertical(classes="pane"):
-            yield Static("Paste links (one per line) — they are queued and start automatically.",
+            yield Static("Paste links (one per line) — then Add to Queue or Jump Queue.",
                          classes="hint")
             area = TextArea(soft_wrap=True, id="link-input")
             area.border_title = "Paste links"
             yield area
-            yield Static("", id="add-preview", classes="hint")
             with Horizontal(classes="actions"):
-                yield Button("Filter", id="btn-advanced", tooltip="Advanced options")
-                yield Button("Jump Queue", id="btn-start-now", tooltip="Start immediately")
-                yield Button("Add To Queue", id="btn-add", variant="primary")
+                yield Button("Filter", id="btn-advanced", tooltip="Filter options for these links")
+                yield Button("Jump Queue", id="btn-start-now", tooltip="Queue at the front and start")
+                yield Button("Add To Queue", id="btn-add", variant="primary", tooltip="Queue without starting")
+            yield Static("", id="add-preview", classes="hint")
             yield Static("", id="last-used", classes="hint")
 
     def _compose_queue(self) -> ComposeResult:
@@ -628,10 +669,11 @@ class MultiDlTui(App[None]):
         await self._refresh_queue()
         await self._refresh_status()
         if added:
-            await self._ensure_runner()
-            self.notify(f"Queued {len(added)} link(s)"
-                        + (" — starting now" if start_now else ""),
-                        severity="information")
+            if start_now:
+                await self._ensure_runner()
+            self.notify(
+                f"Queued {len(added)} link(s)" + (" — starting now" if start_now else ""),
+                severity="information")
         return allowed
 
     def _links_from_input(self) -> List[str]:
@@ -680,7 +722,7 @@ class MultiDlTui(App[None]):
         elif button == "btn-start-now":
             asyncio.create_task(self._add_from_input(start_now=True))
         elif button == "btn-advanced":
-            self.push_screen(AdvancedOptions(), self._apply_advanced)
+            self.push_screen(FilterOptions(self._links_from_input()), self._apply_filters)
         elif button == "btn-queue-start":
             self._auto_run = True
             asyncio.create_task(self._ensure_runner())
@@ -714,7 +756,7 @@ class MultiDlTui(App[None]):
         if event.data_table.id == "queue-table":
             self._update_queue_detail()
 
-    def _apply_advanced(self, options: Optional[Dict[str, Any]]) -> None:
+    def _apply_filters(self, options: Optional[Dict[str, Any]]) -> None:
         if options is None:
             return
         self._task_options = options

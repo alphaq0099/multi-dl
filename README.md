@@ -134,7 +134,7 @@ python multi-dl-gui.py
 
 ### 3. Terminal UI (`multi-dl tui`)
 
-The tabbed Textual UI: **Add Links · Queue · Downloads · Failed · Archive · Settings** (logs live behind `Ctrl+L`). Paste links, press Add — they are queued and a background runner drains them, so the input never blocks and you can keep adding while downloads run.
+The tabbed Textual UI: **Add Links · Queue · Downloads · Failed · Archive · Settings** (logs live behind `Ctrl+L`). Paste links, then press **Add to Queue** to enqueue (nothing starts) or **Jump Queue** to put them at the front and start. The input never blocks, so you can keep adding while downloads run. **Filter** opens link-aware options (audio/video/images, resolution, force) for the next add.
 
 ```bash
 python multi-dl.py tui

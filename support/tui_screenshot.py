@@ -13,7 +13,7 @@ from core.archive import ArchiveManager  # noqa: E402
 from core.config import ConfigManager  # noqa: E402
 from core.models import ArchiveEntry, MediaType, TaskStatus  # noqa: E402
 from core.queue_manager import QueueManager  # noqa: E402
-from tui.app import MultiDlTui  # noqa: E402
+from tui.app import FilterOptions, MultiDlTui  # noqa: E402
 
 OUT = ROOT / "docs" / "preview"
 
@@ -88,6 +88,14 @@ async def seed_and_shoot() -> None:
         app.action_show_logs()
         await pilot.pause()
         result = app.save_screenshot("logs.svg", path=str(OUT))
+        if hasattr(result, "__await__"):
+            await result
+        app.pop_screen()
+        await pilot.pause()
+
+        app.push_screen(FilterOptions(["https://i.redd.it/cbzbq2droj4i1.jpeg"]))
+        await pilot.pause()
+        result = app.save_screenshot("filter.svg", path=str(OUT))
         if hasattr(result, "__await__"):
             await result
         app.pop_screen()

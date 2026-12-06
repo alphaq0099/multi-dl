@@ -154,8 +154,11 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   item to the top/bottom (`QueueManager.set_priority`, max+1 / min-1). There is no
   selected-item detail line and no Clear-finished button — completed items move to
   Downloads/Archive automatically; actions are Remove, Retry failed, Start queue
-  (rightmost), flush under the table. **Downloads** shows active cards with the
-  agreed fields; **Failed** retries; **Archive** searches SQLite; **Settings** saves
+  (rightmost), flush under the table. **Downloads** shows 3-row active cards (title,
+  metrics, status — no extra top padding); the engine label and left bar are
+  colour-coded per engine (yt-dlp red, gallery-dl green, anypic-dl blue, cyberdrop
+  violet, telegram sky, terabox amber). **Failed** retries; **Archive** searches
+  SQLite; **Settings** saves
   non-secret keys; **Logs** is a `Ctrl+L` modal fed by a bounded handler.
 - **Design language** matches the agreed reference: dark low-contrast surfaces, one
   purple accent, floating labels, borderless tables, left-accent download cards, a

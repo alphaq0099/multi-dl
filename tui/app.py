@@ -70,6 +70,20 @@ TUI_THEME = Theme(
 MUTED = "#8b8b99"
 DIM = "#6f6f7d"
 
+ENGINE_COLORS: Dict[str, str] = {
+    "yt-dlp": "#f87171",
+    "gallery-dl": "#34d399",
+    "anypic-dl": "#60a5fa",
+    "cyberdrop-dl": "#c084fc",
+    "telegram-dl": "#38bdf8",
+    "terabox-dl": "#fbbf24",
+}
+
+
+def _engine_color(name: Optional[str]) -> str:
+    """One stable accent per engine, falling back to the theme accent."""
+    return ENGINE_COLORS.get((name or "").lower(), TUI_THEME.accent)
+
 _IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".svg", ".tiff"}
 _VIDEO_EXTS = {".mp4", ".mkv", ".webm", ".avi", ".mov", ".flv", ".wmv", ".m4v"}
 _VIDEO_HOSTS = ("youtube.com", "youtu.be", "vimeo.com", "twitter.com", "x.com")
@@ -274,13 +288,15 @@ class DownloadCard(Container):
 
     def update_from(self, slot: GuiDownloadSlot) -> None:
         sid = self.slot_id
+        color = _engine_color(slot.backend)
+        self.styles.border_left = ("thick", color)
         host = (urlparse(slot.url).hostname or "").lower()
         title = slot.file_name or (slot.title if slot.title != slot.url else None) or slot.url
         count = ""
         if slot.total_files:
             count = f"  [dim]{slot.file_index or 0}/{slot.total_files}[/]"
         self.query_one(f"#dl-title-{sid}", Static).update(
-            f"[bold]{escape(slot.backend or 'auto')}[/]  [dim]{escape(host)}[/]  "
+            f"[{color} bold]{escape(slot.backend or 'auto')}[/]  [dim]{escape(host)}[/]  "
             f"{escape(title)}{count}"
         )
         percent = slot.percent

@@ -12,7 +12,7 @@ from core.config import ConfigManager
 from core.dispatcher import QueueDispatcher
 from core.models import ArchiveEntry, MediaType, TaskStatus
 from core.queue_manager import QueueManager
-from tui.app import LinkInput, MultiDlTui, QueueTable, _classify_links
+from tui.app import LinkInput, MultiDlTui, QueueTable, _classify_links, _engine_color
 
 
 def make_app(tmp_path, *, run_dispatcher=False):
@@ -245,3 +245,27 @@ async def test_priority_cell_click_moves_item_top_then_bottom(tmp_path):
                 Coordinate(table.row_count - 1, 0)).row_key.value == target.id)
 
 
+
+
+def test_engine_colors_are_distinct_and_stable():
+    engines = ["yt-dlp", "gallery-dl", "anypic-dl", "cyberdrop-dl", "telegram-dl", "terabox-dl"]
+    colors = {engine: _engine_color(engine) for engine in engines}
+    assert len(set(colors.values())) == len(engines)
+    assert _engine_color("unknown-engine") == _engine_color(None)
+
+
+@pytest.mark.asyncio
+async def test_download_card_uses_engine_color(tmp_path):
+    from textual.color import Color
+
+    app, _queue = make_app(tmp_path)
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        sid = app.tracker.assign_slot("demo", "yt-dlp", "https://youtu.be/x")
+        app.tracker.update_slot(sid, percent=12.0, phase="downloading")
+        await app._refresh_downloads()
+        await pilot.pause()
+        card = app.query_one(".download-card")
+        assert card.styles.border_left[1] == Color.parse(_engine_color("yt-dlp"))
+        title = card.query_one(".dl-title", Static)
+        assert _engine_color("yt-dlp") in str(title.content)

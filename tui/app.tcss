@@ -193,7 +193,7 @@ DataTable > .datatable--hover { background: #1d1d26; }
 .download-card {
     height: auto;
     margin-bottom: 1;
-    padding: 1 1 0 1;
+    padding: 0 1;
     background: #1a1922;
     border-left: thick #a78bfa;
 }

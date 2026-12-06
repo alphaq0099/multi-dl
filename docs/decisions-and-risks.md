@@ -160,9 +160,10 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   half-cell inside the fill, which made idle look smaller and hover look spilled).
   `reverse` and the 5% focus `background-tint` are neutralised: hover raises the
   surface, focus fills the block with the accent and switches to dark text. Tabs use
-  the same logic as full-height blocks (2 rows, 1-cell gaps): hover raises the
-  surface, the selected tab keeps a `#2a2340` fill, and the animated underline is
-  hidden. The Add Links input flexes (`1fr`, min 5) so the action row sits at the
+  the same logic as full-height blocks (3 rows, 1-cell gaps) and the bar itself has
+  no border, so it still costs only 3 rows and labels centre on the middle row:
+  hover raises the surface, the selected tab keeps a `#2a2340` fill, and the
+  animated underline is hidden. The Add Links input flexes (`1fr`, min 5) so the action row sits at the
   bottom of the content pane. `support/tui_screenshot.py` regenerates previews from
   seeded state.
 - **Desktop GUI is now maintenance-only** (feature work stops; it still works).

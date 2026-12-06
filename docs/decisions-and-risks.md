@@ -138,7 +138,7 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
 
 ### Wave 8 (2026-12-06): Textual TUI (real)
 - **`tui/app.py`** implements the tabbed terminal UI and `python multi-dl.py tui`:
-  Add Links · Queue · Downloads · Failed · Archive · Logs · Settings.
+  Add Links · Queue · Downloads · Failed · Archive · Settings (logs in a Ctrl+L modal).
 - **Add Links** validates/unwraps links with the shared guard, queues them in the real
   `QueueManager`, and starts a quiet background `QueueDispatcher` runner with the
   existing `GuiMultiBarTracker`; the input never blocks. Advanced options modal, Start
@@ -146,7 +146,7 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
 - **Queue** is a real table (`# Engine Link Status Destination`) with selected-item
   detail, start/remove/retry/clear actions. **Downloads** shows active cards with the
   agreed fields; **Failed** retries; **Archive** searches SQLite; **Settings** saves
-  non-secret keys; **Logs** mirrors logging through a bounded handler.
+  non-secret keys; **Logs** is a `Ctrl+L` modal fed by a bounded handler.
 - **Design language** matches the agreed reference: dark low-contrast surfaces, one
   purple accent, floating labels, borderless tables, left-accent download cards, and a
   coloured key bar. `support/tui_screenshot.py` regenerates previews from seeded state.

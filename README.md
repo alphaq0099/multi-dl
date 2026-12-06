@@ -134,7 +134,7 @@ python multi-dl-gui.py
 
 ### 3. Terminal UI (`multi-dl tui`)
 
-The tabbed Textual UI: **Add Links · Queue · Downloads · Failed · Archive · Logs · Settings**. Paste links, press Add — they are queued and a background runner drains them, so the input never blocks and you can keep adding while downloads run.
+The tabbed Textual UI: **Add Links · Queue · Downloads · Failed · Archive · Settings** (logs live behind `Ctrl+L`). Paste links, press Add — they are queued and a background runner drains them, so the input never blocks and you can keep adding while downloads run.
 
 ```bash
 python multi-dl.py tui
@@ -147,6 +147,7 @@ python multi-dl.py tui
 | `s` | Stop the active batch (interrupted items are re-queued) |
 | `r` | Retry failed items |
 | `Ctrl+W` | Toggle clipboard watch (off by default) |
+| `Ctrl+L` | Open the logs panel |
 | `Ctrl+P` | Command palette |
 | `Ctrl+Q` | Quit (queue survives) |
 

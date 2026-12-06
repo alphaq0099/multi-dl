@@ -66,7 +66,6 @@ async def seed_and_shoot() -> None:
             "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
         )
         logging.getLogger("multi.tui").warning("cyberdrop-dl not installed — failover to gallery-dl")
-        app._drain_logs()
 
         for tab_id, name in (
             ("tab-add", "add-links"),
@@ -74,7 +73,6 @@ async def seed_and_shoot() -> None:
             ("tab-downloads", "downloads"),
             ("tab-failed", "failed"),
             ("tab-archive", "archive"),
-            ("tab-logs", "logs"),
             ("tab-settings", "settings"),
         ):
             app.action_activate(tab_id)
@@ -85,6 +83,13 @@ async def seed_and_shoot() -> None:
             result = app.save_screenshot(f"{name}.svg", path=str(OUT))
             if hasattr(result, "__await__"):
                 await result
+
+        app.action_show_logs()
+        await pilot.pause()
+        result = app.save_screenshot("logs.svg", path=str(OUT))
+        if hasattr(result, "__await__"):
+            await result
+        app.pop_screen()
     print("saved previews to", OUT)
 
 

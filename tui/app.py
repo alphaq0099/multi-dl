@@ -129,6 +129,31 @@ class AdvancedOptions(ModalScreen[Optional[Dict[str, Any]]]):
         self.dismiss(options)
 
 
+class LogsScreen(ModalScreen[None]):
+    """Scrollback of captured log records (Ctrl+L)."""
+
+    BINDINGS = [("escape", "dismiss_logs", "Close")]
+
+    def __init__(self, records: list[tuple[int, str]]) -> None:
+        super().__init__()
+        self.records = records
+
+    def compose(self) -> ComposeResult:
+        with Container(id="logs-box"):
+            yield Static("Logs", classes="modal-title")
+            yield RichLog(id="logs-modal", markup=True, highlight=False)
+
+    def on_mount(self) -> None:
+        log = self.query_one("#logs-modal", RichLog)
+        for level, message in self.records:
+            color = TUI_THEME.error if level >= logging.ERROR else (
+                TUI_THEME.warning if level >= logging.WARNING else MUTED)
+            log.write(f"[{color}]{escape(message)}[/]")
+
+    def action_dismiss_logs(self) -> None:
+        self.dismiss(None)
+
+
 class DownloadCard(Container):
     """One active download: title, aligned metrics, optional status line."""
 
@@ -211,6 +236,7 @@ class MultiDlTui(App[None]):
         ("a", "focus_input", "Add link"),
         ("s", "stop_batch", "Stop"),
         ("r", "retry_failed", "Retry"),
+        ("ctrl+l", "show_logs", "Logs"),
         ("ctrl+w", "toggle_watch", "Watch"),
         ("ctrl+q", "quit", "Quit"),
     ]
@@ -250,34 +276,31 @@ class MultiDlTui(App[None]):
         self._watch_on = False
         self._log_handler = QueueLogHandler()
         self._log_handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
-        self._log_cursor = 0
 
     # ------------------------------------------------------------- layout
 
     def compose(self) -> ComposeResult:
-        with Vertical(id="topbar"):
-            yield Static(self._wordmark(), id="wordmark")
-            yield Static(self._diagnostics(), id="diagnostics")
-        with TabbedContent(initial="tab-add"):
-            with TabPane("Add Links", id="tab-add"):
-                yield from self._compose_add()
-            with TabPane("Queue", id="tab-queue"):
-                yield from self._compose_queue()
-            with TabPane("Downloads", id="tab-downloads"):
-                yield from self._compose_downloads()
-            with TabPane("Failed", id="tab-failed"):
-                yield from self._compose_failed()
-            with TabPane("Archive", id="tab-archive"):
-                yield from self._compose_archive()
-            with TabPane("Logs", id="tab-logs"):
-                yield RichLog(id="logs", markup=True, highlight=False)
-            with TabPane("Settings", id="tab-settings"):
-                yield from self._compose_settings()
-        with Vertical(id="bottom"):
-            with Horizontal(id="statusbar"):
+        with Vertical(id="frame"):
+            with Vertical(id="topbar"):
+                yield Static(self._wordmark(), id="wordmark")
+                yield Static(self._diagnostics(), id="diagnostics")
+            with TabbedContent(initial="tab-add"):
+                with TabPane("Add Links", id="tab-add"):
+                    yield from self._compose_add()
+                with TabPane("Queue", id="tab-queue"):
+                    yield from self._compose_queue()
+                with TabPane("Downloads", id="tab-downloads"):
+                    yield from self._compose_downloads()
+                with TabPane("Failed", id="tab-failed"):
+                    yield from self._compose_failed()
+                with TabPane("Archive", id="tab-archive"):
+                    yield from self._compose_archive()
+                with TabPane("Settings", id="tab-settings"):
+                    yield from self._compose_settings()
+            with Horizontal(id="bottom"):
                 yield Static("", id="status-left")
+                yield Static(self._status_hints(), id="status-hints")
                 yield Button("Watch: off", id="btn-watch")
-            yield Static(self._keybar(), id="keybar")
 
     def _wordmark(self) -> Text:
         mark = Text()
@@ -307,9 +330,9 @@ class MultiDlTui(App[None]):
             yield area
             yield Static("", id="add-preview", classes="hint")
             with Horizontal(classes="actions"):
-                yield Button("Advanced options…", id="btn-advanced")
-                yield Button("Start now", id="btn-start-now")
-                yield Button("Add to queue", id="btn-add", variant="primary")
+                yield Button("Filter", id="btn-advanced", tooltip="Advanced options")
+                yield Button("Jump Queue", id="btn-start-now", tooltip="Start immediately")
+                yield Button("Add To Queue", id="btn-add", variant="primary")
             yield Static("", id="last-used", classes="hint")
 
     def _compose_queue(self) -> ComposeResult:
@@ -390,16 +413,18 @@ class MultiDlTui(App[None]):
                          classes="hint")
 
     def _keybar(self) -> Text:
-        keys = [
-            ("^1–^6", "Tabs"), ("a", "Add"), ("s", "Stop"), ("r", "Retry"),
-            ("^w", "Watch"), ("^p", "Commands"), ("^q", "Quit"),
-        ]
+        return self._status_hints()
+
+    def _status_hints(self) -> Text:
         bar = Text()
-        for index, (key, label) in enumerate(keys):
-            if index:
-                bar.append("   ")
-            bar.append(key, style=f"bold {TUI_THEME.accent}")
-            bar.append(f" {label}", style=MUTED)
+        bar.append("^p", style=f"bold {TUI_THEME.accent}")
+        bar.append(" Commands", style=MUTED)
+        bar.append("     ")
+        bar.append("^l", style=f"bold {TUI_THEME.accent}")
+        bar.append(" Logs", style=MUTED)
+        bar.append("     ")
+        bar.append("^q", style=f"bold {TUI_THEME.accent}")
+        bar.append(" Quit", style=MUTED)
         return bar
 
     # ------------------------------------------------------------- lifecycle
@@ -453,7 +478,6 @@ class MultiDlTui(App[None]):
             await self._refresh_queue()
             await self._refresh_failed()
             await self._refresh_downloads()
-            self._drain_logs()
         finally:
             self._tick_busy = False
 
@@ -546,22 +570,6 @@ class MultiDlTui(App[None]):
                 await self.query_one("#active-list", VerticalScroll).mount(card)
             card.update_from(slot)
         self.query_one("#downloads-empty", Static).display = not active
-
-    def _drain_logs(self) -> None:
-        records = list(self._log_handler.records)
-        if len(records) < self._log_cursor:
-            self._log_cursor = 0
-        if len(records) == self._log_cursor:
-            return
-        log = self.query_one("#logs", RichLog) if self.query("#logs") else None
-        if log is None:
-            self._log_cursor = len(records)
-            return
-        for level, message in records[self._log_cursor:]:
-            color = TUI_THEME.error if level >= logging.ERROR else (
-                TUI_THEME.warning if level >= logging.WARNING else MUTED)
-            log.write(f"[{color}]{escape(message)}[/]")
-        self._log_cursor = len(records)
 
     async def _refresh_archive(self, query: str = "") -> None:
         if query:
@@ -752,6 +760,9 @@ class MultiDlTui(App[None]):
 
     def _on_watch_urls(self, urls: List[str]) -> None:
         asyncio.create_task(self._ingest(urls, start_now=False))
+
+    def action_show_logs(self) -> None:
+        self.push_screen(LogsScreen(list(self._log_handler.records)))
 
     def action_retry_failed(self) -> None:
         asyncio.create_task(self._retry_failed())

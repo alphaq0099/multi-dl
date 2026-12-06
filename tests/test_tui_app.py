@@ -3,14 +3,14 @@
 import asyncio
 
 import pytest
-from textual.widgets import ContentSwitcher, DataTable, Tabs
+from textual.widgets import ContentSwitcher, DataTable, Static, Tabs
 
 from core.archive import ArchiveManager
 from core.config import ConfigManager
 from core.dispatcher import QueueDispatcher
 from core.models import ArchiveEntry, MediaType, TaskStatus
 from core.queue_manager import QueueManager
-from tui.app import MultiDlTui, _classify_links
+from tui.app import LinkInput, MultiDlTui, _classify_links
 
 
 def make_app(tmp_path, *, run_dispatcher=False):
@@ -129,3 +129,40 @@ def test_filter_classification_matches_link_kind():
     assert _classify_links(["https://i.redd.it/x.jpeg"]) == {"image"}
     assert _classify_links(["https://www.youtube.com/watch?v=x"]) == {"video"}
     assert _classify_links(["https://example.com/page"]) == {"unknown"}
+
+
+async def _wait_until(predicate, timeout: float = 5.0) -> bool:
+    end = asyncio.get_running_loop().time() + timeout
+    while asyncio.get_running_loop().time() < end:
+        if predicate():
+            return True
+        await asyncio.sleep(0.02)
+    return False
+
+
+@pytest.mark.asyncio
+async def test_enter_adds_space_separated_links_and_ctrl_j_breaks_line(tmp_path):
+    app, queue = make_app(tmp_path)
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        area = app.query_one("#link-input", LinkInput)
+        area.focus()
+        area.text = "https://example.com/a.jpg https://example.com/b.jpg"
+        await pilot.pause()
+        assert "2 link(s) detected" in str(app.query_one("#add-preview", Static).content)
+
+        await pilot.press("enter")
+        assert await _wait_until(lambda: queue.count_remaining() == 2)
+        assert await _wait_until(lambda: area.text == "")
+
+        area.text = "https://example.com/c.jpg"
+        area.move_cursor((0, len(area.text)))
+        await pilot.pause()
+        await pilot.press("shift+enter")
+        await pilot.pause()
+        assert area.text.endswith("\n")
+        await pilot.press("ctrl+j")
+        await pilot.pause()
+        assert area.text.endswith("\n\n")
+        assert queue.count_remaining() == 2  # line breaks must not submit
+

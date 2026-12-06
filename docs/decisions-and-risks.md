@@ -140,8 +140,11 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
 - **`tui/app.py`** implements the tabbed terminal UI and `python multi-dl.py tui`:
   Add Links · Queue · Downloads · Failed · Archive · Settings (logs in a Ctrl+L modal).
 - **Add Links** validates/unwraps links with the shared guard and queues them only when
-  the user presses **Add to Queue**; **Jump Queue** adds at priority and starts the quiet
-  background `QueueDispatcher` runner (with `GuiMultiBarTracker`). Nothing auto-starts.
+  the user presses **Add to Queue** (or **Enter** in the link box); **Jump Queue** adds at
+  priority and starts the quiet background `QueueDispatcher` runner (with
+  `GuiMultiBarTracker`). Nothing auto-starts. Links may be space- or line-separated;
+  `LinkInput` submits on Enter, inserts a newline on Ctrl+J (Shift+Enter too where the
+  terminal reports it — Textual's win32 driver delivers Shift+Enter as plain Enter).
   **Filter** opens link-aware options (audio/video/images, resolution, force/no-archive);
   Stop requeues; Watch toggles the shared clipboard controller.
 - **Queue** is a real table (`# Engine Link Status Destination`) with selected-item

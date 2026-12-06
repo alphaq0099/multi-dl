@@ -17,8 +17,10 @@ from urllib.parse import urlparse
 
 from rich.markup import escape
 from rich.text import Text
+from textual import events
 from textual.app import App, ComposeResult
 from textual.containers import Container, Horizontal, Vertical, VerticalScroll
+from textual.message import Message
 from textual.screen import ModalScreen
 from textual.theme import Theme
 from textual.widgets import (
@@ -103,6 +105,28 @@ class QueueLogHandler(logging.Handler):
         except Exception:
             message = record.getMessage()
         self.records.append((record.levelno, message))
+
+
+class LinkInput(TextArea):
+    """Link box where Enter submits and Ctrl+J / Shift+Enter inserts a newline."""
+
+    class Submitted(Message):
+        """Posted when the user presses Enter in the link box."""
+
+    async def _on_key(self, event: events.Key) -> None:
+        if event.key == "enter":
+            event.stop()
+            event.prevent_default()
+            self.post_message(self.Submitted())
+            return
+        # Ctrl+J is the only newline chord Windows terminals report distinctly
+        # (Shift+Enter arrives as plain Enter in Textual's win32 driver).
+        if event.key in ("shift+enter", "ctrl+j"):
+            event.stop()
+            event.prevent_default()
+            self.insert("\n")
+            return
+        await super()._on_key(event)
 
 
 class FilterOptions(ModalScreen[Optional[Dict[str, Any]]]):
@@ -381,9 +405,11 @@ class MultiDlTui(App[None]):
 
     def _compose_add(self) -> ComposeResult:
         with Vertical(classes="pane"):
-            yield Static("Paste links (one per line) — then Add to Queue or Jump Queue.",
-                         classes="hint")
-            area = TextArea(soft_wrap=True, id="link-input")
+            yield Static(
+                "Paste links (space or line separated) — Enter adds to queue · "
+                "Ctrl+J for a new line.",
+                classes="hint")
+            area = LinkInput(soft_wrap=True, id="link-input")
             area.border_title = "Paste links"
             yield area
             with Horizontal(classes="actions"):
@@ -714,6 +740,9 @@ class MultiDlTui(App[None]):
                 blocked += 1
         preview.update(f"{len(urls)} link(s) detected"
                        + (f" · {blocked} blocked" if blocked else ""))
+
+    def on_link_input_submitted(self, event: LinkInput.Submitted) -> None:
+        asyncio.create_task(self._add_from_input(start_now=False))
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         button = event.button.id or ""

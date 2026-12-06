@@ -457,10 +457,9 @@ class MultiDlTui(App[None]):
             table = QueueTable(id="queue-table", cursor_type="row", zebra_stripes=False)
             table.add_column("#", width=3, key="idx")
             table.add_column("Engine", width=10, key="engine")
-            table.add_column("Link", width=36, key="link")
-            table.add_column("Host", width=13, key="host")
-            table.add_column("Destination", width=18, key="dest")
-            table.add_column("Status", width=7, key="status")
+            table.add_column("Link", width=37, key="link")
+            table.add_column("Host", width=16, key="host")
+            table.add_column("Destination", width=24, key="dest")
             table.add_column("Priority", width=8, key="priority")
             yield table
             with Horizontal(classes="actions"):
@@ -625,7 +624,6 @@ class MultiDlTui(App[None]):
                     item.url,
                     self._host(item.url),
                     self._destination(item),
-                    Text(item.status.value, style=TUI_THEME.success),
                     self._priority_cell(item.priority),
                     key=item.id,
                 )

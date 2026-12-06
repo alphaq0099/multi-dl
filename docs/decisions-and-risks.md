@@ -147,7 +147,7 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   terminal reports it — Textual's win32 driver delivers Shift+Enter as plain Enter).
   **Filter** opens link-aware options (audio/video/images, resolution, force/no-archive);
   Stop requeues; Watch toggles the shared clipboard controller.
-- **Queue** is a real table (`# Engine Link Host Destination Status Priority`) that
+- **Queue** is a real table (`# Engine Link Host Destination Priority`) that
   fills the pane width; clicks on the left/right half of a Priority cell move the
   item to the top/bottom (`QueueManager.set_priority`, max+1 / min-1). There is no
   selected-item detail line and no Clear-finished button — completed items move to

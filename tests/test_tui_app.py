@@ -177,7 +177,7 @@ async def test_queue_columns_host_and_no_removed_controls(tmp_path):
         await pilot.pause()
         table = app.query_one("#queue-table", QueueTable)
         assert [str(column.label) for column in table.columns.values()] == [
-            "#", "Engine", "Link", "Host", "Destination", "Status", "Priority",
+            "#", "Engine", "Link", "Host", "Destination", "Priority",
         ]
         for selector in ("#queue-detail", "#btn-queue-clear"):
             with pytest.raises(NoMatches):
@@ -216,13 +216,13 @@ async def test_priority_cell_click_moves_item_top_then_bottom(tmp_path):
         await app._refresh_queue()
         table = app.query_one("#queue-table", QueueTable)
 
-        region = table._get_cell_region(Coordinate(1, 6))
+        region = table._get_cell_region(Coordinate(1, 5))
         await pilot.click("#queue-table", offset=(region.x + 1, region.y))
         assert await _wait_until(
             lambda: table.row_count
             and table.coordinate_to_cell_key(Coordinate(0, 0)).row_key.value == target.id)
 
-        region = table._get_cell_region(Coordinate(0, 6))
+        region = table._get_cell_region(Coordinate(0, 5))
         await pilot.click("#queue-table", offset=(region.x + region.width - 2, region.y))
         assert await _wait_until(
             lambda: table.coordinate_to_cell_key(

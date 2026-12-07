@@ -261,6 +261,15 @@ VerticalScroll {
     scrollbar-color-active: $primary;
 }
 
+.settings-scroll { height: 1fr; }
+.settings-footer { height: 3; }
+.settings-dirty {
+    width: 1fr;
+    height: 3;
+    content-align: left middle;
+    color: #fbbf24;
+    text-style: bold;
+}
 .settings-group { height: auto; margin-bottom: 1; }
 .group-title {
     color: $primary;

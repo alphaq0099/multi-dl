@@ -206,15 +206,14 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   terminal emulator elsewhere). The TUI keeps running and reloads config when the
   child exits; if no window can be spawned it falls back to suspending the TUI, and
   otherwise shows the command.
-  **Settings** saves non-secret global keys; **Logs** is a `Ctrl+L` modal fed by a
-  bounded handler. Toast
-  notifications dock top-right and only the newest one is kept: the toast rack is
-  cleared before adding the new toast, so it replaces in place instead of drifting
-  downward; the Watch toggle is a one-row `○ watch`/`● watch` status control with
-  hover and press colours; button tooltips are disabled; the Add Links action row is
-  docked to the pane bottom and empty hint rows are hidden so buttons never cross the
-  box.   is dropped); button tooltips are disabled; the Add Links action row is docked to
-  the pane bottom and empty hint rows are hidden so buttons never cross the box.
+  **Settings** has a scrollable form with a sticky 3-row footer (dirty marker,
+  Revert, Save, Auth). Save/Revert are disabled until something changes; numeric
+  fields are validated before the atomic save. **Logs** is a `Ctrl+L` modal fed by a
+  bounded handler. Toast notifications dock top-right and only the newest is kept
+  (the rack is cleared before adding the new toast, so it replaces in place); the
+  Watch toggle is a one-row `○ watch`/`● watch` control with hover/press colours;
+  button tooltips are disabled; the Add Links action row is docked at the pane bottom
+  and empty hint rows are hidden so buttons never cross the box.
 - **Colour pass:** header/tab bar get a 3–4% purple wash, table headers are lavender,
   Queue/Failed/Archive engine cells use the engine palette, and the status bar colours
   Running green / Paused-Stopping amber / failed red; the purple accent remains for

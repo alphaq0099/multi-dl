@@ -378,6 +378,15 @@ class SaveLinksModal(ModalScreen[Optional[str]]):
         field.value = str(event.option.id or "")
         field.focus()
 
+    def on_input_changed(self, event: Input.Changed) -> None:
+        if event.input.id in (
+                "set-download-dir", "set-concurrency", "set-min-free", "set-proxy"):
+            self._update_settings_dirty()
+
+    def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
+        if event.checkbox.id in ("set-private", "set-notify"):
+            self._update_settings_dirty()
+
     def on_input_submitted(self, event: Input.Submitted) -> None:
         self._submit()
 
@@ -804,6 +813,7 @@ class MultiDlTui(App[None]):
         self._runner_state = "Idle"
         self._tick_busy = False
         self._task_options: Dict[str, Any] = {}
+        self._settings_snapshot: Dict[str, Any] = {}
         self._cards: Dict[int, DownloadCard] = {}
         self._demo_slots: List[Dict[str, Any]] = []
         self._selected_slot: Optional[int] = None
@@ -968,47 +978,52 @@ class MultiDlTui(App[None]):
             yield Static("No archived files yet.", id="archive-empty", classes="hint")
 
     def _compose_settings(self) -> ComposeResult:
-        with VerticalScroll(classes="pane"):
-            with Vertical(classes="settings-group"):
-                yield Static("General", classes="group-title")
-                with Horizontal(classes="settings-row"):
-                    yield Label("Download directory")
-                    yield Input(value=str(self.config.download_dir), id="set-download-dir")
-                with Horizontal(classes="settings-row"):
-                    yield Label("Concurrent downloads")
-                    yield Input(value=str(self.config.get("general", "concurrent_downloads", 3)),
-                                id="set-concurrency")
-                with Horizontal(classes="settings-row"):
-                    yield Label("Min free space (MB)")
-                    yield Input(value=str(self.config.get("general", "min_free_space_mb", 500)),
-                                id="set-min-free")
-            with Vertical(classes="settings-group"):
-                yield Static("Network", classes="group-title")
-                with Horizontal(classes="settings-row"):
-                    yield Label("Proxy")
-                    yield Input(value="••••••••", password=True, id="set-proxy")
-                with Horizontal(classes="settings-row"):
-                    yield Label("Allow private hosts")
-                    yield Checkbox(value=bool(self.config.get("network", "allow_private_hosts", False)),
-                                   id="set-private", compact=True)
-            with Vertical(classes="settings-group"):
-                yield Static("Notifications", classes="group-title")
-                with Horizontal(classes="settings-row"):
-                    yield Label("Completion chime")
-                    yield Checkbox(value=bool(self.config.notifications_enabled),
-                                   id="set-notify", compact=True)
-            with Vertical(classes="settings-group"):
-                yield Static("Engines", classes="group-title")
-                yield Static("Per-engine concurrency and native config files.",
+        with Vertical(classes="pane"):
+            with VerticalScroll(classes="settings-scroll"):
+                with Vertical(classes="settings-group"):
+                    yield Static("General", classes="group-title")
+                    with Horizontal(classes="settings-row"):
+                        yield Label("Download directory")
+                        yield Input(value=str(self.config.download_dir), id="set-download-dir")
+                    with Horizontal(classes="settings-row"):
+                        yield Label("Concurrent downloads")
+                        yield Input(value=str(self.config.get("general", "concurrent_downloads", 3)),
+                                    id="set-concurrency")
+                    with Horizontal(classes="settings-row"):
+                        yield Label("Min free space (MB)")
+                        yield Input(value=str(self.config.get("general", "min_free_space_mb", 500)),
+                                    id="set-min-free")
+                with Vertical(classes="settings-group"):
+                    yield Static("Network", classes="group-title")
+                    proxy = self.config.get("network", "proxy", "")
+                    with Horizontal(classes="settings-row"):
+                        yield Label("Proxy")
+                        yield Input(value="••••••••" if proxy else "", password=True,
+                                    id="set-proxy")
+                    with Horizontal(classes="settings-row"):
+                        yield Label("Allow private hosts")
+                        yield Checkbox(value=bool(self.config.get("network", "allow_private_hosts", False)),
+                                       id="set-private", compact=True)
+                with Vertical(classes="settings-group"):
+                    yield Static("Notifications", classes="group-title")
+                    with Horizontal(classes="settings-row"):
+                        yield Label("Completion chime")
+                        yield Checkbox(value=bool(self.config.notifications_enabled),
+                                       id="set-notify", compact=True)
+                with Vertical(classes="settings-group"):
+                    yield Static("Engines", classes="group-title")
+                    yield Static("Per-engine concurrency and native config files.",
+                                 classes="hint")
+                    with Horizontal(classes="settings-row"):
+                        yield Label("Engine settings")
+                        yield Button("Open…", id="btn-engine-settings")
+                yield Static("Secrets stay masked; auth/API keys are managed by the CLI wizard.",
                              classes="hint")
-                with Horizontal(classes="settings-row"):
-                    yield Label("Engine settings")
-                    yield Button("Open…", id="btn-engine-settings")
-            with Horizontal(classes="actions"):
+            with Horizontal(classes="actions settings-footer"):
+                yield Static("", id="settings-dirty", classes="settings-dirty")
+                yield Button("Revert", id="btn-settings-revert")
                 yield Button("Save", id="btn-save", variant="primary")
                 yield Button("Open auth wizard (CLI)", id="btn-auth")
-            yield Static("Secrets stay masked; auth/API keys are managed by the CLI wizard.",
-                         classes="hint")
 
     def _keybar(self) -> Text:
         return self._status_hints()
@@ -1041,6 +1056,7 @@ class MultiDlTui(App[None]):
         await self._refresh_archive()
         await self._refresh_status()
         self._update_watch_button()
+        self._capture_settings_snapshot()
         self.query_one("#add-preview", Static).display = False
         self.query_one("#last-used", Static).display = False
         if self._demo:
@@ -1602,6 +1618,8 @@ class MultiDlTui(App[None]):
                 self.query_one("#archive-search", Input).value.strip(), reset=True))
         elif button == "btn-engine-settings":
             self.action_engine_settings()
+        elif button == "btn-settings-revert":
+            self._revert_settings()
         elif button == "btn-save":
             asyncio.create_task(self._save_settings())
         elif button == "btn-auth":
@@ -1610,6 +1628,15 @@ class MultiDlTui(App[None]):
             self.action_toggle_watch()
         elif button == "btn-quit":
             self.exit()
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        if event.input.id in (
+                "set-download-dir", "set-concurrency", "set-min-free", "set-proxy"):
+            self._update_settings_dirty()
+
+    def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
+        if event.checkbox.id in ("set-private", "set-notify"):
+            self._update_settings_dirty()
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         if event.input.id == "archive-search":
@@ -1911,25 +1938,85 @@ class MultiDlTui(App[None]):
             return
         self.notify(f"{engine} concurrency set to {limit}.")
 
+    def _settings_values(self) -> Dict[str, Any]:
+        proxy = self.query_one("#set-proxy", Input).value
+        return {
+            "download_dir": self.query_one("#set-download-dir", Input).value.strip(),
+            "concurrency": self.query_one("#set-concurrency", Input).value.strip(),
+            "min_free": self.query_one("#set-min-free", Input).value.strip(),
+            "proxy": "" if "•" in proxy else proxy.strip(),
+            "private": self.query_one("#set-private", Checkbox).value,
+            "notify": self.query_one("#set-notify", Checkbox).value,
+        }
+
+    def _capture_settings_snapshot(self) -> None:
+        self._settings_snapshot = self._settings_values()
+        self._update_settings_dirty()
+
+    def _update_settings_dirty(self) -> None:
+        changed = self._settings_values() != self._settings_snapshot
+        self.query_one("#settings-dirty", Static).update(
+            "● Unsaved changes" if changed else "")
+        self.query_one("#btn-save", Button).disabled = not changed
+        self.query_one("#btn-settings-revert", Button).disabled = not changed
+
+    def _revert_settings(self) -> None:
+        if not self._settings_snapshot:
+            return
+        self.query_one("#set-download-dir", Input).value = str(
+            self._settings_snapshot["download_dir"])
+        self.query_one("#set-concurrency", Input).value = str(
+            self._settings_snapshot["concurrency"])
+        self.query_one("#set-min-free", Input).value = str(
+            self._settings_snapshot["min_free"])
+        self.query_one("#set-proxy", Input).value = (
+            "••••••••" if self.config.get("network", "proxy", "") else "")
+        self.query_one("#set-private", Checkbox).value = bool(
+            self._settings_snapshot["private"])
+        self.query_one("#set-notify", Checkbox).value = bool(
+            self._settings_snapshot["notify"])
+        self._update_settings_dirty()
+
     async def _save_settings(self) -> None:
+        download_dir = self.query_one("#set-download-dir", Input).value.strip()
+        if not download_dir:
+            self.notify("Download directory cannot be empty.", severity="warning")
+            return
+        try:
+            concurrency = int(self.query_one("#set-concurrency", Input).value)
+        except ValueError:
+            self.notify("Concurrent downloads must be a number.", severity="warning")
+            return
+        if not 1 <= concurrency <= 16:
+            self.notify("Concurrent downloads must be between 1 and 16.",
+                        severity="warning")
+            return
+        try:
+            min_free = int(self.query_one("#set-min-free", Input).value)
+        except ValueError:
+            self.notify("Minimum free space must be a number.", severity="warning")
+            return
+        if min_free < 0:
+            self.notify("Minimum free space cannot be negative.", severity="warning")
+            return
         updates = {
-            "general.download_dir": self.query_one("#set-download-dir", Input).value.strip(),
-            "general.concurrent_downloads": int(self.query_one("#set-concurrency", Input).value),
-            "general.min_free_space_mb": int(self.query_one("#set-min-free", Input).value),
+            "general.download_dir": download_dir,
+            "general.concurrent_downloads": concurrency,
+            "general.min_free_space_mb": min_free,
             "network.allow_private_hosts": self.query_one("#set-private", Checkbox).value,
             "general.notifications": self.query_one("#set-notify", Checkbox).value,
             "general.play_sound": self.query_one("#set-notify", Checkbox).value,
         }
         proxy = self.query_one("#set-proxy", Input).value
-        if proxy and "•" not in proxy:
-            updates["network.proxy"] = proxy
+        if "•" not in proxy:
+            updates["network.proxy"] = proxy.strip()
         try:
             await run_blocking(self.config.update_many, updates)
         except Exception as exc:
             self.notify(str(exc), severity="error")
             return
+        self._capture_settings_snapshot()
         self.notify("Settings saved")
-
 
 def run_tui(demo: bool = False) -> None:
     """Launch the TUI; ``demo`` shows fake cards and never touches downloads."""

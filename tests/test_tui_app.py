@@ -952,3 +952,43 @@ async def test_table_engine_cells_use_engine_colours(tmp_path):
         await app._refresh_archive()
         archive_table = app.query_one("#archive-table", DataTable)
         assert "#fbbf24" in str(archive_table.get_cell_at(Coordinate(0, 1)).style)
+
+
+@pytest.mark.asyncio
+async def test_settings_sticky_footer_dirty_revert_and_save(tmp_path):
+    app, _queue = make_app(tmp_path)
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        app.action_activate("tab-settings")
+        await pilot.pause()
+        scroll = app.query_one(".settings-scroll").region
+        footer = app.query_one(".settings-footer").region
+        assert footer.y >= scroll.bottom
+
+        dirty = app.query_one("#settings-dirty", Static)
+        save = app.query_one("#btn-save", Button)
+        revert = app.query_one("#btn-settings-revert", Button)
+        concurrency = app.query_one("#set-concurrency", Input)
+        assert str(dirty.content) == ""
+        assert save.disabled is True
+        assert revert.disabled is True
+
+        concurrency.value = "5"
+        await pilot.pause()
+        assert "Unsaved" in str(dirty.content)
+        assert save.disabled is False
+        assert revert.disabled is False
+
+        await pilot.click(revert)
+        await pilot.pause()
+        assert concurrency.value == "3"
+        assert str(dirty.content) == ""
+        assert save.disabled is True
+
+        concurrency.value = "5"
+        await pilot.pause()
+        await pilot.click(save)
+        assert await _wait_until(lambda: app.config.get("general", "concurrent_downloads") == 5)
+        await pilot.pause()
+        assert str(dirty.content) == ""
+        assert save.disabled is True

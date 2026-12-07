@@ -823,12 +823,12 @@ class MultiDlTui(App[None]):
         self._queue_widths: Optional[Dict[str, int]] = None
         self._failed_widths: Optional[Dict[str, int]] = {"link": 36, "error": 52}
         self._archive_widths: Optional[Dict[str, int]] = {"file": 48, "engine": 10, "site": 12, "size": 9, "downloaded": 16}
-        self._archive_signature: Optional[List[tuple]] = []
+        self._archive_signature: Optional[tuple] = None
         self._archive_query = ""
         self._archive_limit = ARCHIVE_PAGE_SIZE
         self._archive_has_more = False
         self._archive_loading = False
-        self._failed_signature: Optional[List[tuple]] = []
+        self._failed_signature: Optional[tuple] = None
         self._watch: Optional[ClipboardWatcherController] = None
         self._watch_on = False
         self._log_handler = QueueLogHandler()
@@ -1276,7 +1276,8 @@ class MultiDlTui(App[None]):
             self._failed_signature = None
         widths = self._failed_widths or self._failed_column_widths(table)
         items = await run_blocking(self.queue.list_all, TaskStatus.FAILED)
-        signature = [(i.id, i.error_message or "") for i in items]
+        signature = (widths["link"], widths["error"],
+                     tuple((i.id, i.error_message or "") for i in items))
         if signature != self._failed_signature:
             self._failed_signature = signature
             table.clear()
@@ -1350,8 +1351,10 @@ class MultiDlTui(App[None]):
             rows = await run_blocking(self.archive.list_recent, limit + 1)
         self._archive_has_more = len(rows) > limit
         entries = rows[:limit]
-        signature = [(entry.url, entry.file_name, entry.file_size,
-                      entry.source_site, str(entry.downloaded_at)) for entry in entries]
+        signature = (widths["file"], widths["engine"], widths["site"],
+                     tuple((entry.url, entry.file_name, entry.file_size,
+                            entry.source_site, str(entry.downloaded_at))
+                           for entry in entries))
         if signature != self._archive_signature:
             self._archive_signature = signature
             table.clear()

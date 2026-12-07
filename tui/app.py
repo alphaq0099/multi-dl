@@ -869,7 +869,7 @@ class MultiDlTui(App[None]):
             with Horizontal(id="bottom"):
                 yield Static("", id="status-left")
                 yield Static(self._status_hints(), id="status-hints")
-                yield Button("Watch: off", id="btn-watch")
+                yield Button("○ watch", id="btn-watch")
 
     def _wordmark(self) -> Text:
         mark = Text()
@@ -1696,7 +1696,7 @@ class MultiDlTui(App[None]):
 
     def _update_watch_button(self) -> None:
         button = self.query_one("#btn-watch", Button)
-        button.label = f"Watch: {'on' if self._watch_on else 'off'}"
+        button.label = "● watch" if self._watch_on else "○ watch"
         button.set_class(self._watch_on, "on")
 
     def _on_watch_urls(self, urls: List[str]) -> None:

@@ -170,13 +170,19 @@ Button:disabled {
 }
 #btn-watch {
     height: 1;
-    min-width: 12;
+    min-width: 9;
     padding: 0 1;
     border: none;
     background: transparent;
-    color: #c9b8ff;
+    color: #8b8b99;
 }
 #btn-watch.on { color: #34d399; }
+#btn-watch:hover { background: #241f33; color: #e6ddff; }
+#btn-watch.on:hover { background: #1b2b25; color: #34d399; }
+#btn-watch:focus { background: #241f33; color: #e6ddff; }
+#btn-watch.on:focus { background: #1b2b25; color: #34d399; }
+#btn-watch.-active { background: #c9b8ff; color: #17131f; }
+#btn-watch.on.-active { background: #34d399; color: #0b1f16; }
 
 .archive-top { height: 3; width: 1fr; }
 #archive-search { width: 1fr; margin: 0 1 0 0; }

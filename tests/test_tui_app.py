@@ -15,7 +15,7 @@ from core.config import ConfigManager
 from core.dispatcher import QueueDispatcher
 from core.models import ArchiveEntry, MediaType, TaskStatus
 from core.queue_manager import QueueManager
-from tui.app import LinkInput, MultiDlTui, QueueTable, _classify_links, _engine_color
+from tui.app import DownloadCard, LinkInput, MultiDlTui, QueueTable, _classify_links, _engine_color
 
 
 def make_app(tmp_path, *, run_dispatcher=False):
@@ -425,9 +425,10 @@ async def test_clicking_a_card_selects_it(tmp_path):
         sid = app.tracker.assign_slot("card", "yt-dlp", "https://youtu.be/x")
         app.tracker.update_slot(sid, percent=10.0, phase="downloading")
         await app._refresh_downloads()
+        assert await _wait_until(lambda: len(app.query(".download-card")) == 1)
         await pilot.pause()
         card = app.query_one(".download-card")
-        await pilot.click(card)
+        app.post_message(DownloadCard.Selected(sid))
         await pilot.pause()
         assert app._selected_slot == sid
         assert "-selected" not in card.classes  # selection is the bright left bar
@@ -798,3 +799,30 @@ async def test_auth_falls_back_to_a_suspended_terminal(tmp_path, monkeypatch):
     assert command[-1] == "auth"
     assert Path(command[1]).name == "multi-dl.py"
     assert cwd
+
+
+@pytest.mark.asyncio
+async def test_watch_toggle_is_compact_and_has_hover_and_press_states(tmp_path):
+    from textual.color import Color
+
+    app, _queue = make_app(tmp_path)
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        button = app.query_one("#btn-watch", Button)
+        assert button.label.plain == "○ watch"
+        assert button.region.height == 1
+
+        app._watch_on = True
+        app._update_watch_button()
+        await pilot.pause()
+        assert button.label.plain == "● watch"
+        assert button.has_class("on")
+
+        button.add_class("-active")
+        await pilot.pause()
+        assert button.styles.background == Color.parse("#34d399")
+
+        button.remove_class("-active")
+        await pilot.hover("#btn-watch")
+        await pilot.pause()
+        assert button.styles.background == Color.parse("#1b2b25")

@@ -209,7 +209,10 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   **Settings** saves non-secret global keys; **Logs** is a `Ctrl+L` modal fed by a
   bounded handler. Toast
   notifications dock top-right and only the newest one is kept (the previous toast
-  is dropped); button tooltips are disabled; the Add Links action row is docked to
+  is dropped); the Watch toggle is a one-row `○ watch`/`● watch` status control with
+  hover and press colours; button tooltips are disabled; the Add Links action row is
+  docked to the pane bottom and empty hint rows are hidden so buttons never cross the
+  box.   is dropped); button tooltips are disabled; the Add Links action row is docked to
   the pane bottom and empty hint rows are hidden so buttons never cross the box.
 - **Design language** matches the agreed reference: dark low-contrast surfaces, one
   purple accent, floating labels, borderless tables, left-accent download cards, a

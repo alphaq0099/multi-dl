@@ -11,7 +11,7 @@ from typing import Any, Mapping, Optional
 
 FAILOVER_CHAIN = {
     "gallery-dl": ("cyberdrop-dl", "yt-dlp", "anypic-dl"),
-    "cyberdrop-dl": ("gallery-dl", "anypic-dl"),
+    "cyberdrop-dl": ("gallery-dl", "anypic-dl", "yt-dlp"),
     "yt-dlp": ("anypic-dl",),
     "anypic-dl": ("yt-dlp",),
 }

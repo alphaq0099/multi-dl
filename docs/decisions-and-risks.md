@@ -147,6 +147,11 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   terminal reports it — Textual's win32 driver delivers Shift+Enter as plain Enter).
   **Filter** opens link-aware options (audio/video/images, resolution, force/no-archive);
   Stop requeues; Watch toggles the shared clipboard controller.
+- **Google Drive** (`drive.google.com`, `docs.google.com`,
+  `drive.usercontent.google.com`) routes to `cyberdrop-dl`, whose Drive crawler
+  supports folders; yt-dlp remains the last-resort failover. Previously the Drive
+  hosts were missing from the adapter/router, so Drive fell through to yt-dlp and
+  surfaced its internal TypeError instead of a clean scrape error.
 - **Queue** is a real table (`# Engine Link Host Destination Priority`) whose column
   widths adapt to the pane on every refresh (one cell reserved for a vertical
   scrollbar), so the table always fills the width and never shows a horizontal

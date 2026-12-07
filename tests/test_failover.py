@@ -66,3 +66,10 @@ def test_no_chain_when_already_failed_over_or_unknown_engine():
 
 def test_unregistered_candidate_is_skipped():
     assert choose_failover("yt-dlp", "https://example.com/a", {}, {}) is None
+
+
+def test_cyberdrop_chain_falls_back_to_ytdlp_for_drive():
+    backends = {"yt-dlp": _backend("yt-dlp")}
+    chosen = choose_failover(
+        "cyberdrop-dl", "https://drive.google.com/drive/folders/abc", backends, {})
+    assert chosen is backends["yt-dlp"]

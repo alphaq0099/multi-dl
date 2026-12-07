@@ -221,7 +221,8 @@ class CyberdropDlBackend(BaseBackend):
         "saint.to", "sendvid.com", "streamtape.com", "jpg.church", "puter.com",
         "simpcity.su", "simpcity.to", "f95zone.to", "vipergirls.to", "mega.nz",
         "scrolller.com", "erome.com", "fapello.com", "postimg.cc", "pixl.is", "redgifs.com",
-        "imageban.ru", "imgbox.com", "ibb.co", "xbunker.cc", "hotpic.cc", "hotpic2.cc", "2385290.xyz", "myhostdata.space"
+        "imageban.ru", "imgbox.com", "ibb.co", "xbunker.cc", "hotpic.cc", "hotpic2.cc", "2385290.xyz", "myhostdata.space",
+        "drive.google.com", "docs.google.com", "drive.usercontent.google.com"
     ]
 
     def __init__(self, config: Optional[Dict[str, Any]] = None):

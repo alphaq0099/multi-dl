@@ -413,3 +413,14 @@ def test_clean_cyberdrop_error():
 
 
 
+
+
+def test_google_drive_is_supported_and_routed_to_cyberdrop():
+    backend = CyberdropDlBackend({})
+    assert backend.can_handle("https://drive.google.com/drive/folders/abc")
+    assert backend.can_handle("https://docs.google.com/document/d/abc/edit")
+    assert backend.can_handle("https://drive.usercontent.google.com/download?id=abc")
+
+    sentinel = object()
+    router = URLRouter({"cyberdrop-dl": sentinel, "yt-dlp": object()})
+    assert router.route("https://drive.google.com/drive/folders/abc") is sentinel

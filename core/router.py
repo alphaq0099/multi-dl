@@ -25,6 +25,10 @@ class URLRouter:
         "www.youtube.com": "yt-dlp",
         "m.youtube.com": "yt-dlp",
         "youtu.be": "yt-dlp",
+        # Google Drive (cyberdrop-dl has a folder-capable Drive crawler)
+        "drive.google.com": "cyberdrop-dl",
+        "docs.google.com": "cyberdrop-dl",
+        "drive.usercontent.google.com": "cyberdrop-dl",
         "twitch.tv": "yt-dlp",
         "www.twitch.tv": "yt-dlp",
         "tiktok.com": "yt-dlp",

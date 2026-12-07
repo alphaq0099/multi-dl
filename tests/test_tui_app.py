@@ -1068,3 +1068,13 @@ async def test_finished_batch_reports_skipped_duplicates(tmp_path):
         message = next(iter(app._notifications)).message
         assert "skipped" in message.lower()
         assert "Force re-download" in message
+
+
+@pytest.mark.asyncio
+async def test_tick_ignores_a_missing_status_bar(tmp_path):
+    app, _queue = make_app(tmp_path)
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        app.query_one("#status-left", Static).remove()
+        await pilot.pause()
+        await app._tick()

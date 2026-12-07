@@ -30,6 +30,7 @@ from textual.app import App, ComposeResult, SuspendNotSupported
 from textual.color import Color
 from textual.containers import Container, Horizontal, Vertical, VerticalScroll
 from textual.coordinate import Coordinate
+from textual.css.query import NoMatches
 from textual.message import Message
 from textual.screen import ModalScreen
 from textual.theme import Theme
@@ -818,6 +819,8 @@ class MultiDlTui(App[None]):
         self._auto_run = False
         self._runner_state = "Idle"
         self._tick_busy = False
+        self._tick_timer = None
+        self._demo_timer = None
         self._task_options: Dict[str, Any] = {}
         self._settings_snapshot: Dict[str, Any] = {}
         self._cards: Dict[int, DownloadCard] = {}
@@ -1055,7 +1058,7 @@ class MultiDlTui(App[None]):
         logging.captureWarnings(True)
         self.query_one("#link-input", TextArea).border_title = "Paste links"
         self.query_one("#link-input", TextArea).focus()
-        self.set_interval(0.5, self._tick)
+        self._tick_timer = self.set_interval(0.5, self._tick)
         await self._refresh_downloads()
         await self._refresh_queue()
         await self._refresh_failed()
@@ -1067,7 +1070,7 @@ class MultiDlTui(App[None]):
         self.query_one("#last-used", Static).display = False
         if self._demo:
             self._seed_demo()
-            self.set_interval(0.5, self._demo_tick)
+            self._demo_timer = self.set_interval(0.5, self._demo_tick)
             await self._refresh_downloads()
 
     def _seed_demo(self) -> None:
@@ -1104,6 +1107,9 @@ class MultiDlTui(App[None]):
             )
 
     async def on_unmount(self) -> None:
+        for timer in (self._tick_timer, self._demo_timer):
+            if timer is not None:
+                timer.stop()
         for capture in (self._stdout_capture, self._stderr_capture):
             if capture is not None:
                 capture.flush()
@@ -1160,6 +1166,9 @@ class MultiDlTui(App[None]):
                     and archive_table.scroll_offset.y + archive_table.size.height
                         >= archive_table.virtual_size.height - 2):
                 await self._load_more_archive()
+        except NoMatches:
+            # A timer tick can race with suspend/shutdown after the screen is gone.
+            return
         finally:
             self._tick_busy = False
 

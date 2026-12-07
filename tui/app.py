@@ -681,9 +681,8 @@ class DownloadCard(Container):
             yield Static("", id=f"dl-eta-{sid}", classes="dl-eta")
             yield Static("", id=f"dl-size-{sid}", classes="dl-size")
         with Horizontal(classes="dl-foot"):
-            with Horizontal(classes="dl-left"):
-                yield Static("", id=f"dl-file-{sid}", classes="dl-file")
-                yield Static("", id=f"dl-count-{sid}", classes="dl-count")
+            yield Static("", id=f"dl-count-{sid}", classes="dl-count")
+            yield Static("", id=f"dl-file-{sid}", classes="dl-file")
             yield Static("", id=f"dl-status-{sid}", classes="dl-status")
 
     def update_from(self, slot: GuiDownloadSlot) -> None:
@@ -700,11 +699,17 @@ class DownloadCard(Container):
         site = self._site(slot)
         title = slot.title if slot.title and slot.title != slot.url else (
             slot.file_name or slot.url)
+        detail = slot.file_name or ""
+        message = slot.status_message or ""
+        if not detail and message and re.search(r"\.[A-Za-z0-9]{1,5}$", message):
+            detail, message = message, ""
+        elif detail and message == detail:
+            message = ""
         self.query_one(f"#dl-title-{sid}", Static).update(
             f"[{color} bold]{escape(slot.backend or 'auto')}[/]  [dim]{escape(site)}[/]  "
             f"{escape(title)}"
         )
-        self.query_one(f"#dl-file-{sid}", Static).update(escape(slot.file_name or ""))
+        self.query_one(f"#dl-file-{sid}", Static).update(escape(detail))
         count = f"{slot.file_index or 0}/{slot.total_files}" if slot.total_files else ""
         self.query_one(f"#dl-count-{sid}", Static).update(
             f"[dim {color}]{count}[/]" if count else "")
@@ -735,8 +740,8 @@ class DownloadCard(Container):
                 phase_color = "#fbbf24" if phase in (
                     "resolving", "waiting", "queued", "preparing") else MUTED
                 bits.append(f"[{phase_color}]{escape(phase)}[/]")
-            if slot.status_message:
-                bits.append(f"[{MUTED}]{escape(slot.status_message)}[/]")
+            if message:
+                bits.append(f"[{MUTED}]{escape(message)}[/]")
             status = "  ".join(bits)
         self.query_one(f"#dl-status-{sid}", Static).update(status)
 

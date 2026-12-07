@@ -325,7 +325,39 @@ async def test_long_download_title_keeps_the_count_visible(tmp_path):
         assert count.region.width > 0
         assert title.region.y < file_widget.region.y
         assert file_widget.region.y == count.region.y
-        assert file_widget.region.right <= count.region.x
+        assert count.region.right <= file_widget.region.x
+
+
+@pytest.mark.asyncio
+async def test_download_card_bar_spans_full_width_and_file_follows_count(tmp_path):
+    from textual.widgets._progress_bar import Bar
+
+    app, _queue = make_app(tmp_path)
+    async with app.run_test(size=(120, 30)) as pilot:
+        await pilot.pause()
+        app.action_activate("tab-downloads")
+        await pilot.pause()
+        sid = app.tracker.assign_slot(
+            "cdn", "cyberdrop-dl", "https://example.com/a")
+        app.tracker.update_slot(
+            sid, percent=100.0, downloaded=3921674, total=3921674,
+            speed=966060, title="mega CelinexRen",
+            status_message="by @onlyfans_access (telegram) 1634.jpg",
+            file_index=18, total_files=18,
+        )
+        await app._refresh_downloads()
+        await pilot.pause()
+        card = app.query_one(".download-card")
+        bar = card.query_one(".dl-bar")
+        inner_bar = bar.query_one(Bar)
+        assert inner_bar.region.width == bar.region.width
+        count = card.query_one(".dl-count", Static)
+        file_widget = card.query_one(".dl-file", Static)
+        status = card.query_one(".dl-status", Static)
+        assert "by @onlyfans_access" in str(file_widget.content)
+        assert str(status.content) == ""
+        assert count.region.right <= file_widget.region.x
+        assert file_widget.region.x - count.region.right <= 2
 
 
 @pytest.mark.asyncio

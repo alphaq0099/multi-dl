@@ -674,6 +674,7 @@ class CyberdropDlBackend(BaseBackend):
                                 total_files=total_cnt,
                                 file_index=current_file_index,
                                 status_message=active_name,
+                                file_name=active_name,
                                 extractor=cdl_host,
                                 container_title=progress_active.get("album_title"),
                             )

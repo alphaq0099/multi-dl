@@ -227,6 +227,9 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   Queue/Failed/Archive engine cells use the engine palette, and the status bar colours
   Running green / Paused-Stopping amber / failed red; the purple accent remains for
   navigation and actions.
+- **Download cards:** the inner `Bar` stretches to the whole metrics row (`width: 1fr`),
+  so the track has no blank tail; the footer reads count → file name, left aligned and
+  ellipsized, with the phase/status docked at the right.
 - **Design language** matches the agreed reference: dark low-contrast surfaces, one
   purple accent, floating labels, borderless tables, left-accent download cards, a
   zero-gap rounded chrome, and a bold gradient "Multi-Downloader" wordmark

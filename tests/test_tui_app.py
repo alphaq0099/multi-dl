@@ -992,3 +992,27 @@ async def test_settings_sticky_footer_dirty_revert_and_save(tmp_path):
         await pilot.pause()
         assert str(dirty.content) == ""
         assert save.disabled is True
+
+
+@pytest.mark.asyncio
+async def test_concurrent_ensure_runner_starts_only_one_batch(tmp_path, monkeypatch):
+    app, queue = make_app(tmp_path, run_dispatcher=False)
+    app.run_dispatcher = True
+    queue.add("https://example.com/a.jpg")
+    started = []
+    release = asyncio.Event()
+
+    async def fake_run(*, quiet=True, tracker=None):
+        started.append(1)
+        await release.wait()
+
+    monkeypatch.setattr(app.dispatcher, "run", fake_run)
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        await asyncio.gather(
+            app._ensure_runner(), app._ensure_runner(), app._ensure_runner())
+        await asyncio.sleep(0.05)
+        await pilot.pause()
+        assert len(started) == 1
+        assert app._runner is not None
+        release.set()

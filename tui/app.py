@@ -809,6 +809,7 @@ class MultiDlTui(App[None]):
         self.run_dispatcher = run_dispatcher
 
         self._runner: Optional[asyncio.Task] = None
+        self._runner_lock = asyncio.Lock()
         self._auto_run = False
         self._runner_state = "Idle"
         self._tick_busy = False
@@ -1386,19 +1387,20 @@ class MultiDlTui(App[None]):
     async def _ensure_runner(self) -> None:
         if not self.run_dispatcher:
             return
-        if self._runner is not None and not self._runner.done():
-            if self.dispatcher.is_paused:
-                self.dispatcher.resume()
-                self._runner_state = "Running"
-            return
-        if await run_blocking(self.queue.count_remaining) <= 0:
-            return
-        self.dispatcher.resume()
-        self._auto_run = True
-        self._runner_state = "Running"
-        self._runner = asyncio.create_task(
-            self.dispatcher.run(quiet=True, tracker=self.tracker))
-        self._update_queue_control()
+        async with self._runner_lock:
+            if self._runner is not None and not self._runner.done():
+                if self.dispatcher.is_paused:
+                    self.dispatcher.resume()
+                    self._runner_state = "Running"
+                return
+            if await run_blocking(self.queue.count_remaining) <= 0:
+                return
+            self.dispatcher.resume()
+            self._auto_run = True
+            self._runner_state = "Running"
+            self._runner = asyncio.create_task(
+                self.dispatcher.run(quiet=True, tracker=self.tracker))
+            self._update_queue_control()
 
     def _validate_links(self, urls: List[str]) -> tuple[List[str], List[str]]:
         allowed: List[str] = []

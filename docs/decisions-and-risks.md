@@ -147,6 +147,11 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   terminal reports it — Textual's win32 driver delivers Shift+Enter as plain Enter).
   **Filter** opens link-aware options (audio/video/images, resolution, force/no-archive);
   Stop requeues; Watch toggles the shared clipboard controller.
+- **Runner singleton:** `_ensure_runner` is serialized with an asyncio lock. Concurrent
+  calls (auto-run tick + Retry/Add/Load Save) could previously start two dispatchers
+  sharing one Telethon client/session and archive DB, producing `database is locked`,
+  a `NoneType.is_user_authorized` close race and truncated Telegram streams. One runner
+  now owns the batch; retries reuse it.
 - **Google Drive** (`drive.google.com`, `docs.google.com`,
   `drive.usercontent.google.com`) routes to `cyberdrop-dl`, whose Drive crawler
   supports folders; yt-dlp remains the last-resort failover. Previously the Drive

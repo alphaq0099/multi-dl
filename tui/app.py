@@ -12,6 +12,7 @@ import io
 import logging
 import os
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -1807,7 +1808,61 @@ class MultiDlTui(App[None]):
     def _auth_command(self) -> List[str]:
         return [sys.executable, str(PROJECT_ROOT / "multi-dl.py"), "auth"]
 
+    def _spawn_auth_window(self) -> Optional[subprocess.Popen]:
+        """Open the auth wizard in a separate terminal window, if possible."""
+        command = self._auth_command()
+        kwargs = {"cwd": str(PROJECT_ROOT)}
+        if sys.platform == "win32":
+            try:
+                return subprocess.Popen(
+                    command,
+                    creationflags=getattr(subprocess, "CREATE_NEW_CONSOLE", 0),
+                    **kwargs)
+            except OSError:
+                return None
+        if sys.platform == "darwin":
+            script = " ".join(shlex.quote(part) for part in command)
+            try:
+                return subprocess.Popen(
+                    ["osascript", "-e",
+                     f'tell application "Terminal" to do script "{script}"'],
+                    **kwargs)
+            except OSError:
+                return None
+        terminals = (
+            ("x-terminal-emulator", ["-e"]),
+            ("gnome-terminal", ["--"]),
+            ("konsole", ["-e"]),
+            ("xfce4-terminal", ["-x"]),
+            ("xterm", ["-e"]),
+        )
+        for name, args in terminals:
+            executable = shutil.which(name)
+            if not executable:
+                continue
+            try:
+                return subprocess.Popen([executable, *args, *command], **kwargs)
+            except OSError:
+                continue
+        return None
+
+    async def _watch_auth_window(self, process: subprocess.Popen) -> None:
+        try:
+            code = await asyncio.to_thread(process.wait)
+        except Exception as exc:
+            self.notify(f"Could not monitor the auth wizard: {exc}",
+                        severity="warning", title="CLI wizard")
+            return
+        self.config.load()
+        self.notify(f"Auth wizard finished (exit {code}).", title="CLI wizard")
+
     def action_open_auth_wizard(self) -> None:
+        process = self._spawn_auth_window()
+        if process is not None:
+            asyncio.create_task(self._watch_auth_window(process))
+            self.notify("Auth wizard opened in a new terminal window.",
+                        title="CLI wizard")
+            return
         command = self._auth_command()
         try:
             with self.suspend():

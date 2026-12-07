@@ -1,6 +1,7 @@
 """Headless smoke tests for the Textual TUI (real queue, no dispatcher)."""
 
 import asyncio
+import sys
 from pathlib import Path
 
 import pytest
@@ -741,10 +742,43 @@ async def test_stdout_and_warnings_are_captured_into_the_log(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_auth_button_runs_the_wizard_in_a_suspended_terminal(tmp_path, monkeypatch):
+async def test_auth_button_spawns_a_terminal_window(tmp_path, monkeypatch):
+    calls = []
+
+    class FakeProcess:
+        def wait(self):
+            return 0
+
+    def fake_popen(command, **kwargs):
+        calls.append((command, kwargs))
+        return FakeProcess()
+
+    monkeypatch.setattr("tui.app.subprocess.Popen", fake_popen)
+    app, _queue = make_app(tmp_path)
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        app.action_activate("tab-settings")
+        await pilot.pause()
+        auth_button = app.query_one("#btn-auth", Button)
+        auth_button.scroll_visible(animate=False)
+        await pilot.pause()
+        await pilot.click(auth_button)
+        await pilot.pause()
+    assert calls
+    command, kwargs = calls[0]
+    assert command[-1] == "auth"
+    assert Path(command[1]).name == "multi-dl.py"
+    assert kwargs.get("cwd")
+    if sys.platform == "win32":
+        assert kwargs.get("creationflags")
+
+
+@pytest.mark.asyncio
+async def test_auth_falls_back_to_a_suspended_terminal(tmp_path, monkeypatch):
     import contextlib
 
     calls = []
+    monkeypatch.setattr(MultiDlTui, "_spawn_auth_window", lambda self: None)
     monkeypatch.setattr(MultiDlTui, "suspend", lambda self: contextlib.nullcontext())
     monkeypatch.setattr(
         "tui.app.subprocess.call",

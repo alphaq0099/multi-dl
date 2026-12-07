@@ -201,8 +201,11 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   concurrency input, a masked read-only config preview, **Open in editor** (default
   OS app), optional **Create from example**, and Save (writes `engine_limits`).
   Engine-native options stay in `configs/*` and `config edit`/`config set` in the
-  CLI. The Settings **Open auth wizard (CLI)** button suspends the TUI, runs
-  `python multi-dl.py auth` in the same terminal, then reloads config and resumes.
+  CLI. The Settings **Open auth wizard (CLI)** button opens a separate terminal
+  window running `python multi-dl.py auth` (Windows `CREATE_NEW_CONSOLE`; a
+  terminal emulator elsewhere). The TUI keeps running and reloads config when the
+  child exits; if no window can be spawned it falls back to suspending the TUI, and
+  otherwise shows the command.
   **Settings** saves non-secret global keys; **Logs** is a `Ctrl+L` modal fed by a
   bounded handler. Toast
   notifications dock top-right and only the newest one is kept (the previous toast

@@ -868,3 +868,27 @@ async def test_watch_button_toggles_and_watch_urls_start_downloads(tmp_path, mon
         app._on_watch_urls(["https://example.com/watch.jpg"])
         await asyncio.sleep(0)
         assert calls == [(["https://example.com/watch.jpg"], True)]
+
+
+@pytest.mark.asyncio
+async def test_successive_notifications_replace_in_the_same_place(tmp_path):
+    app, _queue = make_app(tmp_path)
+    async with app.run_test(size=(120, 32), notifications=True) as pilot:
+        await pilot.pause()
+        app.notify("first")
+        await pilot.pause()
+        await asyncio.sleep(0.4)
+        racks = list(app.screen.query("#textual-toastrack"))
+        assert racks
+        rack = racks[0]
+        first = list(rack.query("Toast"))
+        assert len(first) == 1
+        first_y = first[0].region.y
+
+        app.notify("second")
+        await pilot.pause()
+        await asyncio.sleep(0.4)
+        toasts = list(rack.query("Toast"))
+        assert len(toasts) == 1
+        assert toasts[0].region.y == first_y
+        assert len(rack.children) == 1

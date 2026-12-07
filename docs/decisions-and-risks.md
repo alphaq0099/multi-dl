@@ -208,8 +208,9 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   otherwise shows the command.
   **Settings** saves non-secret global keys; **Logs** is a `Ctrl+L` modal fed by a
   bounded handler. Toast
-  notifications dock top-right and only the newest one is kept (the previous toast
-  is dropped); the Watch toggle is a one-row `○ watch`/`● watch` status control with
+  notifications dock top-right and only the newest one is kept: the toast rack is
+  cleared before adding the new toast, so it replaces in place instead of drifting
+  downward; the Watch toggle is a one-row `○ watch`/`● watch` status control with
   hover and press colours; button tooltips are disabled; the Add Links action row is
   docked to the pane bottom and empty hint rows are hidden so buttons never cross the
   box.   is dropped); button tooltips are disabled; the Add Links action row is docked to

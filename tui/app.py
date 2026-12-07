@@ -830,8 +830,11 @@ class MultiDlTui(App[None]):
     # ------------------------------------------------------------- layout
 
     def _on_notify(self, event) -> None:
-        """Keep a single notification on screen (the newest one wins)."""
+        """Keep one notification, replacing the rack immediately."""
         self._notifications.clear()
+        for rack in self.screen.query("#textual-toastrack"):
+            for child in list(rack.children):
+                child.remove()
         super()._on_notify(event)
 
     def compose(self) -> ComposeResult:

@@ -8,6 +8,7 @@ Add Links · Queue · Downloads · Failed · Archive · Settings.
 from __future__ import annotations
 
 import asyncio
+import io
 import logging
 import os
 import re
@@ -15,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from collections import deque
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -152,6 +154,53 @@ class QueueLogHandler(logging.Handler):
         except Exception:
             message = record.getMessage()
         self.records.append((record.levelno, message))
+
+
+_ANSI_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+
+
+class _TuiLogStream(io.TextIOBase):
+    """Redirect print/warnings to the in-app log instead of the screen."""
+
+    encoding = "utf-8"
+    errors = "replace"
+
+    def __init__(self, name: str) -> None:
+        super().__init__()
+        self._logger = logging.getLogger(f"tui.{name}")
+        self._buffer = ""
+        self._lock = threading.Lock()
+
+    def isatty(self) -> bool:
+        return False
+
+    def writable(self) -> bool:
+        return True
+
+    def write(self, text: str) -> int:
+        if not text:
+            return 0
+        cleaned = _ANSI_RE.sub("", str(text)).replace("\r", "\n")
+        with self._lock:
+            self._buffer += cleaned
+            while "\n" in self._buffer:
+                line, self._buffer = self._buffer.split("\n", 1)
+                self._emit(line)
+            if len(self._buffer) > 2000:
+                self._emit(self._buffer)
+                self._buffer = ""
+        return len(text)
+
+    def flush(self) -> None:
+        with self._lock:
+            if self._buffer:
+                self._emit(self._buffer)
+                self._buffer = ""
+
+    def _emit(self, line: str) -> None:
+        line = line.rstrip()
+        if line:
+            self._logger.info(line)
 
 
 class LinkInput(TextArea):
@@ -772,6 +821,10 @@ class MultiDlTui(App[None]):
         self._watch_on = False
         self._log_handler = QueueLogHandler()
         self._log_handler.setFormatter(logging.Formatter("%(levelname)s %(name)s: %(message)s"))
+        self._saved_stdout = None
+        self._saved_stderr = None
+        self._stdout_capture: Optional[_TuiLogStream] = None
+        self._stderr_capture: Optional[_TuiLogStream] = None
 
     # ------------------------------------------------------------- layout
 
@@ -974,6 +1027,12 @@ class MultiDlTui(App[None]):
         root.addHandler(self._log_handler)
         if root.level > logging.INFO:
             root.setLevel(logging.INFO)
+        self._saved_stdout, self._saved_stderr = sys.stdout, sys.stderr
+        self._stdout_capture = _TuiLogStream("stdout")
+        self._stderr_capture = _TuiLogStream("stderr")
+        sys.stdout = self._stdout_capture
+        sys.stderr = self._stderr_capture
+        logging.captureWarnings(True)
         self.query_one("#link-input", TextArea).border_title = "Paste links"
         self.query_one("#link-input", TextArea).focus()
         self.set_interval(0.5, self._tick)
@@ -1024,6 +1083,16 @@ class MultiDlTui(App[None]):
             )
 
     async def on_unmount(self) -> None:
+        for capture in (self._stdout_capture, self._stderr_capture):
+            if capture is not None:
+                capture.flush()
+        logging.captureWarnings(False)
+        if self._saved_stdout is not None:
+            sys.stdout = self._saved_stdout
+        if self._saved_stderr is not None:
+            sys.stderr = self._saved_stderr
+        self._saved_stdout = None
+        self._saved_stderr = None
         logging.getLogger().removeHandler(self._log_handler)
         if self._watch is not None:
             await self._watch.shutdown()

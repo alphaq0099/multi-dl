@@ -222,10 +222,12 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   bottom of the content pane. `support/tui_screenshot.py` regenerates previews from
   seeded state.
 - **Desktop GUI is now maintenance-only** (feature work stops; it still works).
-- Known limitations (recorded): backend stdout prints can briefly overlay the alternate
-  screen during failover; concurrency changes apply on the next batch; no pause (stop
-  requeues); TUI refresh polls at 0.5 s.
-- Tests: 4 TUI tests (boot/tabs, guard+queue, retry failed, real dispatcher batch).
+- Known limitations (recorded): engine concurrency changes apply on the next batch; TUI
+  refresh polls at 0.5 s. Backend stdout/stderr and Python warnings are redirected into
+  the in-app Logs modal (Ctrl+L) while the TUI runs, so they no longer paint over the
+  alternate screen; the streams are restored on exit.
+- Headless TUI tests cover boot/tabs, guard+queue, retry, real dispatcher batches,
+  Archive paging, Failed details/reasons, Engine settings, paste and stdout capture.
 
 Verification: full suite **333 passed, 2 skipped**; ratchet OK.
 

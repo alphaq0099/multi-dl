@@ -718,3 +718,22 @@ async def test_engine_settings_modal_and_concurrency_save(tmp_path, monkeypatch)
         limit.value = "4"
         await pilot.click("#engine-save")
         assert await _wait_until(lambda: app.config.get_engine_limit("yt-dlp") == 4)
+
+
+@pytest.mark.asyncio
+async def test_stdout_and_warnings_are_captured_into_the_log(tmp_path):
+    import sys
+    import warnings
+
+    original_stdout = sys.stdout
+    app, _queue = make_app(tmp_path)
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        print("captured-stdout-line")
+        warnings.warn("captured-warning-line", UserWarning)
+        await pilot.pause()
+        messages = [message for _level, message in app._log_handler.records]
+        assert any("captured-stdout-line" in message for message in messages)
+        assert any("captured-warning-line" in message for message in messages)
+        assert sys.stdout is not original_stdout
+    assert sys.stdout is original_stdout

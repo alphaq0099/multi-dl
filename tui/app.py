@@ -53,6 +53,7 @@ from core.clipboard import (
 )
 from core.config import ConfigManager
 from core.dispatcher import QueueDispatcher
+from core.error_text import error_reason
 from core.files import safe_name
 from core.terminal import Style, truncate_to_width
 from core.formatting import format_bytes
@@ -388,7 +389,8 @@ class FailureDetailsModal(ModalScreen[None]):
         added_at = self.item.added_at
         added = (added_at.strftime("%Y-%m-%d %H:%M")
                  if hasattr(added_at, "strftime") else str(added_at))
-        error = self.item.error_message or "No error message recorded."
+        raw_error = self.item.error_message or ""
+        reason = error_reason(raw_error)
         with Container(id="details-box"):
             yield Static("Failure details", classes="modal-title")
             yield Static(f"[bold {TUI_THEME.accent}]Link[/]  {escape(self.item.url)}",
@@ -399,9 +401,13 @@ class FailureDetailsModal(ModalScreen[None]):
                          classes="detail-line")
             yield Static(f"[bold {TUI_THEME.accent}]Added[/]  {escape(added)}",
                          classes="detail-line")
-            yield Static(f"[bold {TUI_THEME.accent}]Error[/]", classes="detail-line")
             with VerticalScroll(id="details-scroll"):
-                yield Static(f"[red]{escape(error)}[/]", id="details-error")
+                yield Static(f"[bold {TUI_THEME.accent}]Reason[/]", classes="detail-line")
+                yield Static(f"[red]{escape(reason)}[/]", id="details-reason")
+                if raw_error.strip() and raw_error.strip() != reason:
+                    yield Static(f"[bold {TUI_THEME.accent}]Full output[/]",
+                                 classes="detail-line")
+                    yield Static(f"[dim]{escape(raw_error)}[/]", id="details-full")
             with Horizontal(classes="actions"):
                 yield Button("Close", id="details-close", variant="primary")
 
@@ -1008,12 +1014,12 @@ class MultiDlTui(App[None]):
             self._failed_signature = signature
             table.clear()
             for index, item in enumerate(items, start=1):
-                error = " ".join((item.error_message or "unknown error").split())
+                reason = error_reason(item.error_message or "")
                 table.add_row(
                     str(index),
                     Text(item.backend or "auto", style=TUI_THEME.accent),
                     truncate_to_width(item.url, widths["link"]),
-                    Text(truncate_to_width(error, widths["error"]),
+                    Text(truncate_to_width(reason, widths["error"]),
                          style=TUI_THEME.error),
                     key=item.id,
                 )

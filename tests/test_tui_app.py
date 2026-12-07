@@ -547,6 +547,6 @@ async def test_failed_actions_order_and_details_modal(tmp_path):
         await pilot.click("#btn-failed-details")
         await pilot.pause()
         assert isinstance(app.screen, FailureDetailsModal)
-        error = app.screen.query_one("#details-error", Static)
+        error = app.screen.query_one("#details-reason", Static)
         assert "HTTP 403 Forbidden" in str(error.content)
         assert "x" * 100 in str(error.content)

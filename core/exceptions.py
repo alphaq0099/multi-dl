@@ -22,6 +22,11 @@ class DownloadFailedError(MultiDLError):
     pass
 
 
+class ViewOnlyLinkError(DownloadFailedError):
+    """Raised when a public link is view-only and cannot be downloaded by any engine."""
+    pass
+
+
 class ArchiveDuplicateError(MultiDLError):
     """Raised when a download is rejected because it already exists in the archive."""
     pass

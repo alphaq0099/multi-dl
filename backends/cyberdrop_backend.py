@@ -31,7 +31,7 @@ logger = logging.getLogger(__name__)
 
 from backends.base import BaseBackend
 from core.backend_config import load_modular_config
-from core.exceptions import DownloadFailedError, EngineNotFoundError
+from core.exceptions import DownloadFailedError, EngineNotFoundError, ViewOnlyLinkError
 from core.models import ArchiveEntry, DownloadProgress, DownloadTask, MediaType
 from core.storage import async_file_lock
 from core.workers import run_blocking, terminate_process_tree
@@ -205,6 +205,43 @@ def _clean_cyberdrop_error(lines: List[str]) -> str:
     if meaningful:
         return "\n".join(meaningful[-5:])
     return "Process exited without reporting detailed error."
+
+
+def _is_yandex_disk(url: str) -> bool:
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    return host == "yadi.sk" or (host.startswith("disk.") and "yandex" in host)
+
+
+def _yandex_link_is_view_only(url: str) -> bool:
+    """True when Yandex reports a public folder as view-only (no download href)."""
+    if not _is_yandex_disk(url):
+        return False
+    api = "https://cloud-api.yandex.net/v1/disk/public/resources"
+    headers = {"User-Agent": "Mozilla/5.0"}
+    try:
+        query = urllib.parse.urlencode({"public_key": url, "limit": 100})
+        with urllib.request.urlopen(
+                urllib.request.Request(f"{api}?{query}", headers=headers),
+                timeout=15) as response:
+            meta = json.load(response)
+    except Exception:
+        return False
+    if meta.get("type") != "dir":
+        return False
+    items = (meta.get("_embedded") or {}).get("items") or []
+    first_file = next((item for item in items if item.get("type") == "file"), None)
+    if not first_file or not first_file.get("path"):
+        return False
+    try:
+        query = urllib.parse.urlencode(
+            {"public_key": url, "path": first_file["path"]})
+        with urllib.request.urlopen(
+                urllib.request.Request(f"{api}/download?{query}", headers=headers),
+                timeout=15) as response:
+            data = json.load(response)
+    except Exception:
+        return False
+    return not data.get("href")
 
 
 class CyberdropDlBackend(BaseBackend):
@@ -765,6 +802,12 @@ class CyberdropDlBackend(BaseBackend):
         # empty: report SKIPPED, not FAILED. Only an actual engine error makes it
         # a failover/failure. This removes dependence on stdout "skipping" wording.
         if not new_files:
+            if await run_blocking(_yandex_link_is_view_only, task.url):
+                raise ViewOnlyLinkError(
+                    "Yandex Disk: this public link is view-only — the owner "
+                    "disabled downloads. The files can be previewed in the "
+                    "browser but cannot be downloaded."
+                )
             if proc.returncode != 0 or failover_detected or unsupported_detected:
                 fallback = await self._failover_to_gallery(
                     task, out_dir, progress_callback, reason="locker error")

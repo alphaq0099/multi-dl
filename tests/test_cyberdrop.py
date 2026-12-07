@@ -6,7 +6,9 @@ import asyncio
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
-from backends.cyberdrop_backend import CyberdropDlBackend, _detect_media_type
+from backends.cyberdrop_backend import (
+    CyberdropDlBackend, _detect_media_type, _yandex_link_is_view_only,
+)
 from core.models import DownloadTask, MediaType
 from core.router import URLRouter
 
@@ -437,3 +439,61 @@ def test_yandex_disk_is_supported_and_routed_to_cyberdrop():
     sentinel = object()
     router = URLRouter({"cyberdrop-dl": sentinel, "yt-dlp": object()})
     assert router.route("https://disk.yandex.com/d/abc") is sentinel
+
+
+class _JsonResponse:
+    def __init__(self, payload):
+        self._payload = payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self):
+        import json
+        return json.dumps(self._payload).encode("utf-8")
+
+
+def _fake_yandex_api(*, href):
+    def urlopen(request, timeout=None):
+        url = request.full_url
+        if "/download?" in url:
+            return _JsonResponse({"href": href})
+        return _JsonResponse({
+            "type": "dir",
+            "_embedded": {"items": [{"type": "file", "path": "/1.mp4"}]},
+        })
+    return urlopen
+
+
+def test_yandex_view_only_detection(monkeypatch):
+    calls = []
+
+    def fake_urlopen(request, timeout=None):
+        calls.append(request.full_url)
+        return _fake_yandex_api(href="")(request, timeout=timeout)
+
+    monkeypatch.setattr(
+        "backends.cyberdrop_backend.urllib.request.urlopen", fake_urlopen)
+    assert _yandex_link_is_view_only(
+        "https://disk.yandex.com/d/rbHP-yYWC0-S2w") is True
+    assert len(calls) == 2
+
+
+def test_yandex_downloadable_link_is_not_view_only(monkeypatch):
+    monkeypatch.setattr(
+        "backends.cyberdrop_backend.urllib.request.urlopen",
+        _fake_yandex_api(href="https://downloader.disk.yandex.ru/disk/x"))
+    assert _yandex_link_is_view_only(
+        "https://disk.yandex.com/d/B-X3x7myJkuyZA") is False
+
+
+def test_yandex_view_only_check_skips_other_hosts(monkeypatch):
+    def boom(*args, **kwargs):
+        raise AssertionError("network must not be used")
+
+    monkeypatch.setattr(
+        "backends.cyberdrop_backend.urllib.request.urlopen", boom)
+    assert _yandex_link_is_view_only("https://example.com/d/abc") is False

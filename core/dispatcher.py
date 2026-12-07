@@ -22,7 +22,7 @@ from core.queue_manager import QueueManager, extract_url_domain
 from core.router import URLRouter
 from core.terminal import MultiBarManager, Style, print_batch_summary
 from core.workers import run_blocking
-from core.exceptions import DownloadFailedError
+from core.exceptions import DownloadFailedError, ViewOnlyLinkError
 from core.failover import choose_failover
 from core.files import safe_name, contained_path
 
@@ -196,6 +196,9 @@ class QueueDispatcher:
             _progress_cb(DownloadProgress(phase='waiting', status_message=f'Waiting for {backend_instance.name} worker'))
             try:
                 entry = await self._download_with_limits(backend_instance, task, _progress_cb)
+            except ViewOnlyLinkError:
+                # No alternate engine can download a view-only public resource.
+                raise
             except Exception:
                 if task.options.get('_is_failover'):
                     raise  # already a failover attempt; never chain further

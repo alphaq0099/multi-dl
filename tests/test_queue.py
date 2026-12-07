@@ -584,3 +584,48 @@ async def test_dispatcher_starts_items_added_while_a_download_runs(tmp_path):
     release.set()
     await asyncio.wait_for(task, 20)
     assert queue.stats()["by_status"].get("completed", 0) == 2
+
+
+@pytest.mark.asyncio
+async def test_view_only_link_does_not_fail_over(tmp_path):
+    from core.exceptions import ViewOnlyLinkError
+
+    queue = QueueManager(tmp_path / "queue.json")
+    item = queue.add("https://disk.yandex.com/d/abc-def", backend="cyberdrop-dl")
+    config = MagicMock()
+    config.download_dir = tmp_path / "downloads"
+    config.archive_db_path = tmp_path / "archive.db"
+    config.archive_enabled = False
+    config.get_engine_limit.return_value = 1
+    config.get_max_per_domain.return_value = 999
+    config.get.side_effect = lambda section, key, default=None: {
+        ("archive", "enabled"): False,
+        ("archive", "dedup_by_url"): False,
+        ("general", "organize_by_backend"): False,
+        ("general", "organize_by_site"): False,
+    }.get((section, key), default)
+
+    calls = []
+
+    class Primary:
+        name = "cyberdrop-dl"
+
+        async def download(self, task, progress_callback=None):
+            raise ViewOnlyLinkError("Yandex Disk: this public link is view-only")
+
+    class Fallback:
+        name = "yt-dlp"
+
+        async def download(self, task, progress_callback=None):
+            calls.append("fallback")
+            raise AssertionError("fallback must not run")
+
+    router = MagicMock()
+    router.route.return_value = Primary()
+    router.backends = {"yt-dlp": Fallback()}
+    dispatcher = QueueDispatcher(
+        config, queue, ArchiveManager(tmp_path / "archive.db"), router)
+    report = await dispatcher.run(concurrency=1, quiet=True)
+    assert report.failed_count == 1
+    assert calls == []
+    assert "view-only" in (queue.get_item(item.id).error_message or "")

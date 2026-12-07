@@ -167,6 +167,13 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   crawler supports them; yt-dlp remains the last-resort failover. Previously the Drive
   hosts were missing from the adapter/router, so Drive fell through to yt-dlp and
   surfaced its internal TypeError instead of a clean scrape error.
+- **View-only Yandex links:** a public Yandex folder whose owner disabled downloads
+  makes cyberdrop-dl's per-file scrape return 500 and used to fall through to yt-dlp
+  (“No video formats found”). After a zero-file Yandex outcome the backend asks the
+  public API for a download href; an empty href means the link is view-only, so it
+  raises `ViewOnlyLinkError` with an explicit message and the dispatcher skips
+  failover. Browser previews still work for these links, but no engine can save the
+  originals.
 - **Queue** is a real table (`# Engine Link Host Destination Priority`) whose column
   widths adapt to the pane on every refresh (one cell reserved for a vertical
   scrollbar), so the table always fills the width and never shows a horizontal

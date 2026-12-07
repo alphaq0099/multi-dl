@@ -198,6 +198,7 @@ Button:disabled {
 #archive-empty { height: auto; }
 
 DataTable {
+    width: 1fr;
     height: 1fr;
     background: transparent;
     border: none;

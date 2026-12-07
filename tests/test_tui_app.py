@@ -1021,8 +1021,7 @@ async def test_settings_sticky_footer_dirty_revert_and_save(tmp_path):
         await pilot.pause()
         await pilot.click(save)
         assert await _wait_until(lambda: app.config.get("general", "concurrent_downloads") == 5)
-        await pilot.pause()
-        assert str(dirty.content) == ""
+        assert await _wait_until(lambda: str(dirty.content) == "")
         assert save.disabled is True
 
 

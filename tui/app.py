@@ -614,7 +614,7 @@ class MultiDlTui(App[None]):
         self._queue_signature: List[tuple] = []
         self._queue_widths: Optional[Dict[str, int]] = None
         self._failed_widths: Optional[Dict[str, int]] = {"link": 36, "error": 52}
-        self._archive_widths: Optional[Dict[str, int]] = None
+        self._archive_widths: Optional[Dict[str, int]] = {"file": 48, "engine": 10, "site": 12, "size": 9, "downloaded": 16}
         self._archive_signature: Optional[List[tuple]] = []
         self._failed_signature: Optional[List[tuple]] = []
         self._watch: Optional[ClipboardWatcherController] = None
@@ -901,6 +901,10 @@ class MultiDlTui(App[None]):
             await self._refresh_queue()
             await self._refresh_failed()
             await self._refresh_downloads()
+            archive_table = self.query_one("#archive-table", DataTable)
+            if (archive_table.size.width >= 40
+                    and self._archive_column_widths(archive_table) != self._archive_widths):
+                await self._refresh_archive()
         finally:
             self._tick_busy = False
 
@@ -927,7 +931,7 @@ class MultiDlTui(App[None]):
     def _queue_column_widths(self, table: DataTable) -> Dict[str, int]:
         # Reserve one cell for a vertical scrollbar so fitting never causes a
         # horizontal one. 33 = padding (2 x 6 columns) + #/Engine/Priority.
-        usable = max(40, table.size.width - 1)
+        usable = max(40, table.size.width - 2)
         free = usable - 33
         host = min(16, max(8, free // 4))
         dest = min(28, max(10, free // 3))
@@ -990,7 +994,7 @@ class MultiDlTui(App[None]):
         return cell
 
     def _failed_column_widths(self, table: DataTable) -> Dict[str, int]:
-        usable = max(40, table.size.width - 1)
+        usable = max(40, table.size.width - 2)
         # 21 = padding (2 x 4 columns) + #/Engine content widths.
         free = max(26, usable - 21)
         link = max(16, min(48, (free * 2) // 5))
@@ -1050,7 +1054,7 @@ class MultiDlTui(App[None]):
         self.query_one("#downloads-empty", Static).display = not active
 
     def _archive_column_widths(self, table: DataTable) -> Dict[str, int]:
-        usable = max(40, table.size.width - 1)
+        usable = max(40, table.size.width - 2)
         # 57 = padding (2 x 5 columns) + Engine/Site/Size/Downloaded content.
         file_width = max(16, usable - 57)
         return {"file": file_width, "engine": 10, "site": 12, "size": 9,
@@ -1372,7 +1376,8 @@ class MultiDlTui(App[None]):
             elif tab_id == "nav-failed":
                 asyncio.create_task(self._refresh_failed())
             elif tab_id == "nav-archive":
-                asyncio.create_task(self._refresh_archive())
+                self.call_after_refresh(
+                    lambda: asyncio.create_task(self._refresh_archive()))
 
     def action_focus_input(self) -> None:
         self.action_activate("tab-add")

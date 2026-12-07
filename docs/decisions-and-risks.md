@@ -183,7 +183,9 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   rest of the pane for the table), fits File/Engine/Site/Size/Downloaded to the
   pane with no horizontal scrollbar, right-aligns Size and the date, truncates
   long names with an ellipsis, shows an empty-state line, and reloads when the
-  tab opens. The **Failed** table also fits the pane (one scrollbar cell reserved),
+  tab opens and refits on the next 0.5s tick if the table was measured at width 0
+  (two cells reserved for the vertical scrollbar, so no horizontal bar appears).
+  The **Failed** table also fits the pane (two scrollbar cells reserved),
   truncating long engine errors with an ellipsis instead of overflowing sideways;
   The Failed actions are Clear failed · Details · Retry all · Retry selected;
   Details opens a modal with link/engine/host/added time, a normalized **Reason**

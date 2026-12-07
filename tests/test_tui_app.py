@@ -608,3 +608,22 @@ async def test_archive_empty_state(tmp_path):
         await app._refresh_archive()
         assert app.query_one("#archive-table", DataTable).row_count == 0
         assert app.query_one("#archive-empty", Static).display is True
+
+
+@pytest.mark.asyncio
+async def test_archive_refits_after_the_tab_gets_its_width(tmp_path):
+    app, _queue = make_app(tmp_path)
+    app.archive.add_entry(ArchiveEntry(
+        url="https://example.com/a", file_path=str(tmp_path / "a.jpg"),
+        file_name="a-very-long-archive-name-" + "x" * 90 + ".jpg",
+        backend="gallery-dl", file_size=1000, source_site="example",
+        media_type=MediaType.IMAGE,
+    ))
+    async with app.run_test(size=(120, 30)) as pilot:
+        await pilot.pause()
+        app.action_activate("tab-archive")
+        await asyncio.sleep(0.7)
+        await pilot.pause()
+        table = app.query_one("#archive-table", DataTable)
+        assert app._archive_widths["file"] > 48
+        assert table.virtual_size.width <= table.scrollable_content_region.width

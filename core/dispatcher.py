@@ -460,10 +460,12 @@ class QueueDispatcher:
                     # No running tasks and no eligible items in queue
                     break
 
-                # Wait for at least one worker to finish (short slices while paused)
+                # Re-check the queue at least every 0.3s while waiting: links
+                # added by the TUI (or another process) must start without
+                # waiting for a running download to finish.
                 done, active_tasks = await asyncio.wait(
                     active_tasks, return_when=asyncio.FIRST_COMPLETED,
-                    timeout=0.3 if self._paused else None)
+                    timeout=0.3)
 
                 for finished_task in done:
                     if finished_task.cancelled():

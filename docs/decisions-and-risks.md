@@ -152,6 +152,11 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   sharing one Telethon client/session and archive DB, producing `database is locked`,
   a `NoneType.is_user_authorized` close race and truncated Telegram streams. One runner
   now owns the batch; retries reuse it.
+- **Live queue additions:** the dispatcher used `asyncio.wait(..., timeout=None)` while
+  tasks were active, so links added mid-batch (Yandex Disk next to a running Mega
+  folder, an X gallery) sat queued until that download finished. The wait now times
+  out every 0.3 s and re-checks the queue, so new items start immediately within the
+  engine/domain limits even when another download is still running.
 - **Google Drive** (`drive.google.com`, `docs.google.com`,
   `drive.usercontent.google.com`) and **Yandex Disk** (`disk.yandex.com`,
   `disk.yandex.ru`, `yadi.sk`, `disk.360.yandex.*`) route to `cyberdrop-dl`, whose

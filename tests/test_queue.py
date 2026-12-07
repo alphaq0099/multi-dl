@@ -6,6 +6,7 @@ import asyncio
 import pytest
 from unittest.mock import AsyncMock, MagicMock
 
+from core.archive import ArchiveManager
 from core.models import ArchiveEntry, DownloadTask, TaskStatus, BatchSummaryReport
 from core.queue_manager import QueueManager
 from core.router import URLRouter
@@ -522,3 +523,64 @@ def test_release_claim_only_acts_for_this_process(tmp_path, monkeypatch):
     monkeypatch.setattr("core.queue_manager.os.getpid", lambda: 999999)
     assert queue.release_claim(item.id) is True
     assert queue.get_item(item.id).status == TaskStatus.QUEUED
+
+
+@pytest.mark.asyncio
+async def test_dispatcher_starts_items_added_while_a_download_runs(tmp_path):
+    queue = QueueManager(tmp_path / "queue.json")
+    queue.add("https://example.com/a.mp4", backend="yt-dlp")
+    dl_dir = tmp_path / "downloads"
+
+    config = MagicMock()
+    config.download_dir = dl_dir
+    config.archive_db_path = tmp_path / "archive.db"
+    config.archive_enabled = False
+    config.get_engine_limit.return_value = 2
+    config.get_max_per_domain.return_value = 999
+    config.get.side_effect = lambda section, key, default=None: {
+        ("archive", "enabled"): False,
+        ("archive", "dedup_by_url"): False,
+        ("general", "organize_by_backend"): False,
+        ("general", "organize_by_site"): False,
+        ("general", "concurrent_downloads"): 3,
+    }.get((section, key), default)
+
+    started = asyncio.Event()
+    release = asyncio.Event()
+    seen = []
+
+    class Backend:
+        name = "yt-dlp"
+
+        async def download(self, task, progress_callback=None):
+            seen.append(task.url)
+            if len(seen) == 1:
+                started.set()
+                await release.wait()
+            path = dl_dir / f"out{len(seen)}.mp4"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"x")
+            return ArchiveEntry(
+                url=task.url, file_path=str(path), file_name=path.name,
+                backend=self.name, file_size=1)
+
+    backend = Backend()
+    router = MagicMock()
+    router.route.return_value = backend
+    dispatcher = QueueDispatcher(
+        config, queue, ArchiveManager(tmp_path / "archive.db"), router)
+    task = asyncio.create_task(dispatcher.run(concurrency=3, quiet=True))
+    await asyncio.wait_for(started.wait(), 10)
+    # Let the first dispatch settle into its wait before adding the new item.
+    await asyncio.sleep(0.6)
+
+    queue.add("https://example.com/b.mp4", backend="yt-dlp")
+    for _ in range(40):
+        if len(seen) == 2:
+            break
+        await asyncio.sleep(0.1)
+    assert len(seen) == 2, "new queue item waited for the running download"
+
+    release.set()
+    await asyncio.wait_for(task, 20)
+    assert queue.stats()["by_status"].get("completed", 0) == 2

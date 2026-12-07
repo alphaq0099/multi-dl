@@ -254,7 +254,7 @@ VerticalScroll {
 .settings-row Input { width: 1fr; }
 .settings-row Checkbox { width: auto; height: 1; margin-top: 1; padding: 0; }
 
-FilterOptions, SaveLinksModal, LoadSaveModal, LogsScreen { align: center middle; }
+FilterOptions, SaveLinksModal, LoadSaveModal, FailureDetailsModal, LogsScreen { align: center middle; }
 #adv-box {
     width: 64;
     height: auto;
@@ -262,6 +262,24 @@ FilterOptions, SaveLinksModal, LoadSaveModal, LogsScreen { align: center middle;
     background: #1a1922;
     border: round #6b4fae;
 }
+#details-box {
+    width: 90;
+    max-width: 90%;
+    height: 24;
+    max-height: 80%;
+    padding: 1 2;
+    background: #1a1922;
+    border: round #6b4fae;
+}
+.detail-line { height: 1; }
+#details-scroll {
+    height: 1fr;
+    margin-top: 1;
+    border: none;
+    background: transparent;
+}
+#details-error { height: auto; }
+
 #save-box, #load-box {
     width: 72;
     height: auto;

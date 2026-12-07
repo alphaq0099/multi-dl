@@ -520,3 +520,33 @@ async def test_failed_table_fits_and_truncates_long_errors(tmp_path):
         cell = str(table.get_cell_at(Coordinate(0, 3)))
         assert cell.endswith("...")
         assert len(cell) <= (app._failed_widths or {})["error"]
+
+
+@pytest.mark.asyncio
+async def test_failed_actions_order_and_details_modal(tmp_path):
+    from tui.app import FailureDetailsModal
+
+    app, queue = make_app(tmp_path)
+    item = queue.add("https://example.com/fail.jpg")
+    queue.mark_status(
+        item.id, TaskStatus.FAILED,
+        error="HTTP 403 Forbidden: " + "x" * 200)
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        app.action_activate("tab-failed")
+        await pilot.pause()
+        await app._refresh_failed()
+        await pilot.pause()
+        labels = [str(button.label) for button in
+                  app.query("#tab-failed .actions Button")]
+        assert labels == ["Clear failed", "Details", "Retry all", "Retry selected"]
+
+        table = app.query_one("#failed-table", DataTable)
+        table.move_cursor(row=0)
+        await pilot.pause()
+        await pilot.click("#btn-failed-details")
+        await pilot.pause()
+        assert isinstance(app.screen, FailureDetailsModal)
+        error = app.screen.query_one("#details-error", Static)
+        assert "HTTP 403 Forbidden" in str(error.content)
+        assert "x" * 100 in str(error.content)

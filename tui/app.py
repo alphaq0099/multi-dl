@@ -371,6 +371,47 @@ class LoadSaveModal(ModalScreen[Optional[str]]):
         self.dismiss(None)
 
 
+class FailureDetailsModal(ModalScreen[None]):
+    """Full failure reason for one failed queue item."""
+
+    BINDINGS = [("escape", "close", "Close")]
+
+    def __init__(self, item: QueueItem) -> None:
+        super().__init__()
+        self.item = item
+
+    def compose(self) -> ComposeResult:
+        try:
+            host = URLRouter.get_host_identifier(self.item.url, self.item.backend or "")
+        except Exception:
+            host = (urlparse(self.item.url).hostname or "").lower()
+        added_at = self.item.added_at
+        added = (added_at.strftime("%Y-%m-%d %H:%M")
+                 if hasattr(added_at, "strftime") else str(added_at))
+        error = self.item.error_message or "No error message recorded."
+        with Container(id="details-box"):
+            yield Static("Failure details", classes="modal-title")
+            yield Static(f"[bold {TUI_THEME.accent}]Link[/]  {escape(self.item.url)}",
+                         classes="detail-line")
+            yield Static(f"[bold {TUI_THEME.accent}]Engine[/]  "
+                         f"{escape(self.item.backend or 'auto')}", classes="detail-line")
+            yield Static(f"[bold {TUI_THEME.accent}]Host[/]  {escape(host)}",
+                         classes="detail-line")
+            yield Static(f"[bold {TUI_THEME.accent}]Added[/]  {escape(added)}",
+                         classes="detail-line")
+            yield Static(f"[bold {TUI_THEME.accent}]Error[/]", classes="detail-line")
+            with VerticalScroll(id="details-scroll"):
+                yield Static(f"[red]{escape(error)}[/]", id="details-error")
+            with Horizontal(classes="actions"):
+                yield Button("Close", id="details-close", variant="primary")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss(None)
+
+    def action_close(self) -> None:
+        self.dismiss(None)
+
+
 class LogsScreen(ModalScreen[None]):
     """Scrollback of captured log records (Ctrl+L)."""
 
@@ -566,7 +607,7 @@ class MultiDlTui(App[None]):
         self._save_candidates: List[str] = []
         self._queue_signature: List[tuple] = []
         self._queue_widths: Optional[Dict[str, int]] = None
-        self._failed_widths: Optional[Dict[str, int]] = None
+        self._failed_widths: Optional[Dict[str, int]] = {"link": 36, "error": 52}
         self._failed_signature: List[tuple] = []
         self._watch: Optional[ClipboardWatcherController] = None
         self._watch_on = False
@@ -696,9 +737,10 @@ class MultiDlTui(App[None]):
             table.add_column("Error", width=52, key="error")
             yield table
             with Horizontal(classes="actions"):
-                yield Button("Retry selected", id="btn-failed-retry", variant="primary")
-                yield Button("Retry all", id="btn-failed-retry-all")
                 yield Button("Clear failed", id="btn-failed-clear")
+                yield Button("Details", id="btn-failed-details")
+                yield Button("Retry all", id="btn-failed-retry-all")
+                yield Button("Retry selected", id="btn-failed-retry", variant="primary")
 
     def _compose_archive(self) -> ComposeResult:
         with Vertical(classes="pane"):
@@ -1230,6 +1272,8 @@ class MultiDlTui(App[None]):
             asyncio.create_task(self._remove_selected())
         elif button == "btn-queue-retry":
             asyncio.create_task(self._retry_failed())
+        elif button == "btn-failed-details":
+            self.action_show_failed_details()
         elif button == "btn-failed-retry":
             asyncio.create_task(self._retry_selected())
         elif button == "btn-failed-retry-all":
@@ -1271,6 +1315,10 @@ class MultiDlTui(App[None]):
         tab_id = event.tab.id or ""
         if tab_id.startswith("nav-"):
             self.query_one(ContentSwitcher).current = "tab-" + tab_id[4:]
+            if tab_id == "nav-queue":
+                asyncio.create_task(self._refresh_queue())
+            elif tab_id == "nav-failed":
+                asyncio.create_task(self._refresh_failed())
 
     def action_focus_input(self) -> None:
         self.action_activate("tab-add")
@@ -1367,6 +1415,17 @@ class MultiDlTui(App[None]):
         self._queue_signature = []
         await self._refresh_queue()
         await self._refresh_status()
+
+    def action_show_failed_details(self) -> None:
+        item_id = self._selected_key("failed-table")
+        if not item_id:
+            self.notify("Select a failed item first.", severity="warning")
+            return
+        item = self.queue.get_item(item_id)
+        if item is None:
+            self.notify("That failed item no longer exists.", severity="warning")
+            return
+        self.push_screen(FailureDetailsModal(item))
 
     async def _retry_selected(self) -> None:
         item_id = self._selected_key("failed-table")

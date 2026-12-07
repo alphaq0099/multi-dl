@@ -920,3 +920,35 @@ async def test_quit_button_at_the_end_of_the_tab_bar_exits(tmp_path, monkeypatch
         monkeypatch.setattr(app, "exit", lambda: exited.append(True))
         app.on_button_pressed(Button.Pressed(button))
         assert exited
+
+
+@pytest.mark.asyncio
+async def test_table_engine_cells_use_engine_colours(tmp_path):
+    app, queue = make_app(tmp_path)
+    queue.add("https://i.redd.it/example.jpeg")
+    failed = queue.add("https://youtu.be/example")
+    queue.mark_status(failed.id, TaskStatus.FAILED, error="nope")
+    app.archive.add_entry(ArchiveEntry(
+        url="https://i.redd.it/example.jpeg", file_path=str(tmp_path / "a.jpg"),
+        file_name="a.jpg", backend="gallery-dl", file_size=1,
+        source_site="reddit", media_type=MediaType.IMAGE,
+    ))
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        app.action_activate("tab-queue")
+        await pilot.pause()
+        await app._refresh_queue()
+        queue_table = app.query_one("#queue-table", DataTable)
+        assert "#fbbf24" in str(queue_table.get_cell_at(Coordinate(0, 1)).style)
+
+        app.action_activate("tab-failed")
+        await pilot.pause()
+        await app._refresh_failed()
+        failed_table = app.query_one("#failed-table", DataTable)
+        assert "#f87171" in str(failed_table.get_cell_at(Coordinate(0, 1)).style)
+
+        app.action_activate("tab-archive")
+        await pilot.pause()
+        await app._refresh_archive()
+        archive_table = app.query_one("#archive-table", DataTable)
+        assert "#fbbf24" in str(archive_table.get_cell_at(Coordinate(0, 1)).style)

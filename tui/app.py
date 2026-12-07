@@ -1156,7 +1156,13 @@ class MultiDlTui(App[None]):
         text.append(str(failed), style=f"bold {TUI_THEME.error}")
         text.append(" failed  ·  ", style=MUTED)
         text.append(f"{format_bytes(int(speed))}/s", style=f"bold {TUI_THEME.success}")
-        text.append(f"  ·  {self._runner_state}", style=MUTED)
+        if self._runner_state == "Running":
+            state_style = f"bold {TUI_THEME.success}"
+        elif self._runner_state in ("Paused", "Stopping"):
+            state_style = f"bold {TUI_THEME.warning}"
+        else:
+            state_style = MUTED
+        text.append(f"  ·  {self._runner_state}", style=state_style)
         self.query_one("#status-left", Static).update(text)
         self._update_queue_control()
 
@@ -1199,7 +1205,7 @@ class MultiDlTui(App[None]):
             for index, item in enumerate(pending, start=1):
                 table.add_row(
                     str(index),
-                    Text(item.backend or "auto", style=TUI_THEME.accent),
+                    Text(item.backend or "auto", style=f"bold {_engine_color(item.backend)}"),
                     item.url,
                     self._host(item.url),
                     self._destination(item),
@@ -1261,7 +1267,7 @@ class MultiDlTui(App[None]):
                 reason = error_reason(item.error_message or "")
                 table.add_row(
                     str(index),
-                    Text(item.backend or "auto", style=TUI_THEME.accent),
+                    Text(item.backend or "auto", style=f"bold {_engine_color(item.backend)}"),
                     truncate_to_width(item.url, widths["link"]),
                     Text(truncate_to_width(reason, widths["error"]),
                          style=TUI_THEME.error),
@@ -1340,7 +1346,7 @@ class MultiDlTui(App[None]):
                         else str(entry.downloaded_at)[:16])
                 table.add_row(
                     truncate_to_width(entry.file_name or "—", widths["file"]),
-                    truncate_to_width(entry.backend or "—", widths["engine"]),
+                    Text(truncate_to_width(entry.backend or "—", widths["engine"]), style=f"bold {_engine_color(entry.backend)}"),
                     truncate_to_width(entry.source_site or "—", widths["site"]),
                     size,
                     Text(when, justify="right"),

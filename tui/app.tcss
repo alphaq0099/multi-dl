@@ -19,7 +19,7 @@ Screen {
     height: auto;
     padding: 0 2;
     border: round #3a2f52;
-    background: transparent;
+    background: #a78bfa 4%;
 }
 #title-row { height: 1; }
 #wordmark { width: auto; height: 1; }
@@ -30,7 +30,7 @@ Screen {
     height: 3;
     padding: 0 1;
     border: none;
-    background: transparent;
+    background: #a78bfa 3%;
 }
 #tabs {
     width: 1fr;
@@ -79,7 +79,7 @@ Tabs:focus Tab.-active {
 
 #content {
     height: 1fr;
-    border: round #3a2f52;
+    border: round #42345f;
     background: transparent;
 }
 .tab-pane { height: 1fr; }
@@ -203,7 +203,7 @@ DataTable {
     border: none;
 }
 DataTable > .datatable--header {
-    color: #8b8799;
+    color: #b9a2ff;
     text-style: bold;
 }
 DataTable > .datatable--cursor {

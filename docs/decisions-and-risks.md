@@ -215,6 +215,10 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   docked to the pane bottom and empty hint rows are hidden so buttons never cross the
   box.   is dropped); button tooltips are disabled; the Add Links action row is docked to
   the pane bottom and empty hint rows are hidden so buttons never cross the box.
+- **Colour pass:** header/tab bar get a 3–4% purple wash, table headers are lavender,
+  Queue/Failed/Archive engine cells use the engine palette, and the status bar colours
+  Running green / Paused-Stopping amber / failed red; the purple accent remains for
+  navigation and actions.
 - **Design language** matches the agreed reference: dark low-contrast surfaces, one
   purple accent, floating labels, borderless tables, left-accent download cards, a
   zero-gap rounded chrome, and a bold gradient "Multi-Downloader" wordmark

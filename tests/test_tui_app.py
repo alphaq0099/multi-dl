@@ -826,3 +826,45 @@ async def test_watch_toggle_is_compact_and_has_hover_and_press_states(tmp_path):
         await pilot.hover("#btn-watch")
         await pilot.pause()
         assert button.styles.background == Color.parse("#1b2b25")
+
+
+@pytest.mark.asyncio
+async def test_watch_button_toggles_and_watch_urls_start_downloads(tmp_path, monkeypatch):
+    class FakeWatch:
+        def __init__(self):
+            self.running = False
+
+        async def start(self):
+            self.running = True
+            return True
+
+        async def stop(self):
+            self.running = False
+
+        async def shutdown(self):
+            self.running = False
+
+    app, _queue = make_app(tmp_path)
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        watch = FakeWatch()
+        app._watch = watch
+        button = app.query_one("#btn-watch", Button)
+
+        app.on_button_pressed(Button.Pressed(button))
+        assert await _wait_until(lambda: app._watch_on and watch.running)
+        assert button.label.plain == "● watch"
+
+        app.on_button_pressed(Button.Pressed(button))
+        assert await _wait_until(lambda: not app._watch_on and not watch.running)
+        assert button.label.plain == "○ watch"
+
+        calls = []
+
+        async def fake_ingest(urls, *, start_now):
+            calls.append((urls, start_now))
+
+        monkeypatch.setattr(app, "_ingest", fake_ingest)
+        app._on_watch_urls(["https://example.com/watch.jpg"])
+        await asyncio.sleep(0)
+        assert calls == [(["https://example.com/watch.jpg"], True)]

@@ -1603,7 +1603,7 @@ class MultiDlTui(App[None]):
         elif button == "btn-auth":
             self.action_open_auth_wizard()
         elif button == "btn-watch":
-            asyncio.create_task(self.action_toggle_watch())
+            self.action_toggle_watch()
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         if event.input.id == "archive-search":
@@ -1691,7 +1691,7 @@ class MultiDlTui(App[None]):
         else:
             if await self._watch.start():
                 self._watch_on = True
-                self.notify("Clipboard watch on — copied links are queued")
+                self.notify("Clipboard watch on — copied links download automatically")
         self._update_watch_button()
 
     def _update_watch_button(self) -> None:
@@ -1700,7 +1700,7 @@ class MultiDlTui(App[None]):
         button.set_class(self._watch_on, "on")
 
     def _on_watch_urls(self, urls: List[str]) -> None:
-        asyncio.create_task(self._ingest(urls, start_now=False))
+        asyncio.create_task(self._ingest(urls, start_now=True))
 
     def action_show_logs(self) -> None:
         self.push_screen(LogsScreen(list(self._log_handler.records)))

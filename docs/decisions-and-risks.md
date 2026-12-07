@@ -186,8 +186,10 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   and the full raw output below it. `core/error_text.error_reason` strips engine
   wrappers (including `yt-dlp download failed...fallback...cookies:`), takes the
   last line of multi-line output and removes `ERROR:` markers, so the table shows
-  the root cause instead of the wrapper. **Settings** saves
-  non-secret keys; **Logs** is a `Ctrl+L` modal fed by a bounded handler. Toast
+  the root cause instead of the wrapper. Clearing/removing the last item forces the
+  Failed/Queue refresh with a `None` signature so empty results also clear the
+  rows. **Settings** saves non-secret keys; **Logs** is a `Ctrl+L` modal fed by a
+  bounded handler. Toast
   notifications dock top-right and only the newest one is kept (the previous toast
   is dropped); button tooltips are disabled; the Add Links action row is docked to
   the pane bottom and empty hint rows are hidden so buttons never cross the box.

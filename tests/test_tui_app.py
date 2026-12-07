@@ -550,3 +550,22 @@ async def test_failed_actions_order_and_details_modal(tmp_path):
         error = app.screen.query_one("#details-reason", Static)
         assert "HTTP 403 Forbidden" in str(error.content)
         assert "x" * 100 in str(error.content)
+
+
+@pytest.mark.asyncio
+async def test_clear_failed_removes_the_rows(tmp_path):
+    app, queue = make_app(tmp_path)
+    for index in range(2):
+        item = queue.add(f"https://example.com/{index}.jpg")
+        queue.mark_status(item.id, TaskStatus.FAILED, error="boom")
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        app.action_activate("tab-failed")
+        await pilot.pause()
+        await app._refresh_failed()
+        table = app.query_one("#failed-table", DataTable)
+        assert table.row_count == 2
+        await app._clear_failed()
+        await pilot.pause()
+        assert queue.list_all() == []
+        assert table.row_count == 0

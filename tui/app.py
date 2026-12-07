@@ -614,7 +614,7 @@ class MultiDlTui(App[None]):
         self._queue_signature: List[tuple] = []
         self._queue_widths: Optional[Dict[str, int]] = None
         self._failed_widths: Optional[Dict[str, int]] = {"link": 36, "error": 52}
-        self._failed_signature: List[tuple] = []
+        self._failed_signature: Optional[List[tuple]] = []
         self._watch: Optional[ClipboardWatcherController] = None
         self._watch_on = False
         self._log_handler = QueueLogHandler()
@@ -1418,7 +1418,7 @@ class MultiDlTui(App[None]):
         except Exception as exc:
             self.notify(str(exc), severity="error")
             return
-        self._queue_signature = []
+        self._queue_signature = None
         await self._refresh_queue()
         await self._refresh_status()
 
@@ -1440,8 +1440,8 @@ class MultiDlTui(App[None]):
             return
         await run_blocking(self.queue.mark_status, item_id, TaskStatus.QUEUED,
                            error=None)
-        self._failed_signature = []
-        self._queue_signature = []
+        self._failed_signature = None
+        self._queue_signature = None
         self._auto_run = True
         await self._refresh_failed()
         await self._refresh_queue()
@@ -1450,8 +1450,8 @@ class MultiDlTui(App[None]):
 
     async def _retry_failed(self) -> None:
         count = await run_blocking(self.queue.retry_failed)
-        self._failed_signature = []
-        self._queue_signature = []
+        self._failed_signature = None
+        self._queue_signature = None
         self._auto_run = True
         await self._refresh_failed()
         await self._refresh_queue()
@@ -1474,7 +1474,7 @@ class MultiDlTui(App[None]):
 
     async def _clear_failed(self) -> None:
         count = await run_blocking(self.queue.clear, TaskStatus.FAILED)
-        self._failed_signature = []
+        self._failed_signature = None
         await self._refresh_failed()
         self.notify(f"Cleared {count} failed item(s)")
 

@@ -1078,3 +1078,55 @@ async def test_tick_ignores_a_missing_status_bar(tmp_path):
         app.query_one("#status-left", Static).remove()
         await pilot.pause()
         await app._tick()
+
+
+def test_priority_cell_lights_the_pressed_arrow(tmp_path):
+    app, _queue = make_app(tmp_path)
+    idle = app._priority_cell(10, "item-1")
+    assert "on #c4b5fd" not in str(idle.spans[0].style)
+    app._priority_flash = ("item-1", True)
+    top = app._priority_cell(10, "item-1")
+    assert "on #c4b5fd" in str(top.spans[0].style)
+    app._priority_flash = ("item-1", False)
+    bottom = app._priority_cell(10, "item-1")
+    assert "on #c4b5fd" in str(bottom.spans[2].style)
+
+
+@pytest.mark.asyncio
+async def test_priority_click_flashes_the_pressed_arrow(tmp_path):
+    app, queue = make_app(tmp_path)
+    queue.add("https://example.com/a.jpg")
+    target = queue.add("https://example.com/b.jpg")
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        app.action_activate("tab-queue")
+        await pilot.pause()
+        await app._refresh_queue()
+        table = app.query_one("#queue-table", QueueTable)
+        region = table._get_cell_region(Coordinate(1, 5))
+        await pilot.click("#queue-table", offset=(region.x + 1, region.y))
+        assert await _wait_until(lambda: app._priority_flash is not None)
+        assert app._priority_flash == (target.id, True)
+        assert await _wait_until(lambda: app._priority_flash is None)
+
+
+@pytest.mark.asyncio
+async def test_notification_duration_setting_controls_toast_timeout(tmp_path):
+    app, _queue = make_app(tmp_path)
+    async with app.run_test(size=(120, 32), notifications=True) as pilot:
+        await pilot.pause()
+        app.action_activate("tab-settings")
+        await pilot.pause()
+        duration = app.query_one("#set-notify-timeout", Input)
+        duration.value = "2"
+        await pilot.pause()
+        save = app.query_one("#btn-save", Button)
+        assert save.disabled is False
+        await pilot.click(save)
+        assert await _wait_until(
+            lambda: app.config.get("general", "notification_timeout") == 2)
+        await pilot.pause()
+        app.notify("hello")
+        await pilot.pause()
+        note = next(iter(app._notifications))
+        assert note.timeout == 2.0

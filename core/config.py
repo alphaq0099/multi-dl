@@ -97,6 +97,7 @@ class ConfigManager:
             "retry_failed_attempts": 3,
             "notifications": True,
             "play_sound": True,
+            "notification_timeout": 4,
             "min_free_space_mb": 500,
         },
         "network": {

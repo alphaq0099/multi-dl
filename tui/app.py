@@ -826,6 +826,8 @@ class MultiDlTui(App[None]):
         self._cards: Dict[int, DownloadCard] = {}
         self._demo_slots: List[Dict[str, Any]] = []
         self._selected_slot: Optional[int] = None
+        self._priority_flash: Optional[Tuple[str, bool]] = None
+        self._priority_flash_timer = None
         self._save_candidates: List[str] = []
         self._queue_signature: List[tuple] = []
         self._queue_widths: Optional[Dict[str, int]] = None
@@ -847,6 +849,22 @@ class MultiDlTui(App[None]):
         self._stderr_capture: Optional[_TuiLogStream] = None
 
     # ------------------------------------------------------------- layout
+
+    def notify(self, message: str, *, title: str = "",
+               severity: str = "information", timeout: Optional[float] = None,
+               markup: bool = True) -> None:
+        """Show a toast, using the configured duration unless one is given."""
+        if timeout is None:
+            timeout = self._notification_timeout()
+        super().notify(message, title=title, severity=severity,
+                       timeout=timeout, markup=markup)
+
+    def _notification_timeout(self) -> float:
+        try:
+            value = float(self.config.get("general", "notification_timeout", 4))
+        except (TypeError, ValueError):
+            return 4.0
+        return max(1.0, min(60.0, value))
 
     def _on_notify(self, event) -> None:
         """Keep one notification, replacing the rack immediately."""
@@ -1019,6 +1037,11 @@ class MultiDlTui(App[None]):
                         yield Label("Completion chime")
                         yield Checkbox(value=bool(self.config.notifications_enabled),
                                        id="set-notify", compact=True)
+                    with Horizontal(classes="settings-row"):
+                        yield Label("Notification duration (s)")
+                        yield Input(
+                            value=f"{float(self.config.get('general', 'notification_timeout', 4)):g}",
+                            id="set-notify-timeout")
                 with Vertical(classes="settings-group"):
                     yield Static("Engines", classes="group-title")
                     yield Static("Per-engine concurrency and native config files.",
@@ -1107,7 +1130,8 @@ class MultiDlTui(App[None]):
             )
 
     async def on_unmount(self) -> None:
-        for timer in (self._tick_timer, self._demo_timer):
+        for timer in (self._tick_timer, self._demo_timer,
+                      self._priority_flash_timer):
             if timer is not None:
                 timer.stop()
         for capture in (self._stdout_capture, self._stderr_capture):
@@ -1241,7 +1265,7 @@ class MultiDlTui(App[None]):
                     item.url,
                     self._host(item.url),
                     self._destination(item),
-                    self._priority_cell(item.priority),
+                    self._priority_cell(item.priority, item.id),
                     key=item.id,
                 )
 
@@ -1253,11 +1277,16 @@ class MultiDlTui(App[None]):
             return ""
         return host[4:] if host.startswith("www.") else host
 
-    @staticmethod
-    def _priority_cell(priority: int) -> Text:
+    def _priority_cell(self, priority: int, item_id: str = "") -> Text:
         cell = Text()
-        top_style = f"bold {TUI_THEME.accent}" if priority > 0 else MUTED
-        bottom_style = f"bold {TUI_THEME.accent}" if priority < 0 else MUTED
+        flash = self._priority_flash
+        top_pressed = flash is not None and flash[0] == item_id and flash[1]
+        bottom_pressed = flash is not None and flash[0] == item_id and not flash[1]
+        pressed = "bold #17131f on #c4b5fd"
+        top_style = pressed if top_pressed else (
+            f"bold {TUI_THEME.accent}" if priority > 0 else MUTED)
+        bottom_style = pressed if bottom_pressed else (
+            f"bold {TUI_THEME.accent}" if priority < 0 else MUTED)
         cell.append("▲", style=top_style)
         cell.append(" ", style=MUTED)
         cell.append("▼", style=bottom_style)
@@ -1684,7 +1713,8 @@ class MultiDlTui(App[None]):
 
     def on_input_changed(self, event: Input.Changed) -> None:
         if event.input.id in (
-                "set-download-dir", "set-concurrency", "set-min-free", "set-proxy"):
+                "set-download-dir", "set-concurrency", "set-min-free",
+                "set-proxy", "set-notify-timeout"):
             self._update_settings_dirty()
 
     def on_checkbox_changed(self, event: Checkbox.Changed) -> None:
@@ -1857,18 +1887,39 @@ class MultiDlTui(App[None]):
         self.notify(f"Re-queued {count} failed item(s)")
 
     async def _move_priority(self, item_id: str, *, to_top: bool) -> None:
+        self._priority_flash = (item_id, to_top)
+        if self._priority_flash_timer is not None:
+            self._priority_flash_timer.stop()
+            self._priority_flash_timer = None
+        self._queue_signature = None
+        await self._refresh_queue()
         items = await run_blocking(self.queue.list_all)
         if not items:
+            self._priority_flash = None
             return
         priorities = [item.priority for item in items]
         target = max(priorities) + 1 if to_top else min(priorities) - 1
         moved = await run_blocking(self.queue.set_priority, item_id, target)
         if not moved:
+            self._priority_flash = None
+            self._queue_signature = None
+            await self._refresh_queue()
             return
         self._queue_signature = None
         await self._refresh_queue()
+        self._priority_flash_timer = self.set_timer(
+            0.35, self._clear_priority_flash)
         self.notify("Moved to top" if to_top else "Moved to bottom",
                     severity="information")
+
+    async def _clear_priority_flash(self) -> None:
+        self._priority_flash = None
+        self._priority_flash_timer = None
+        self._queue_signature = None
+        try:
+            await self._refresh_queue()
+        except NoMatches:
+            return
 
     async def _clear_failed(self) -> None:
         count = await run_blocking(self.queue.clear, TaskStatus.FAILED)
@@ -2000,6 +2051,7 @@ class MultiDlTui(App[None]):
             "proxy": "" if "•" in proxy else proxy.strip(),
             "private": self.query_one("#set-private", Checkbox).value,
             "notify": self.query_one("#set-notify", Checkbox).value,
+            "notify_timeout": self.query_one("#set-notify-timeout", Input).value.strip(),
         }
 
     def _capture_settings_snapshot(self) -> None:
@@ -2028,6 +2080,8 @@ class MultiDlTui(App[None]):
             self._settings_snapshot["private"])
         self.query_one("#set-notify", Checkbox).value = bool(
             self._settings_snapshot["notify"])
+        self.query_one("#set-notify-timeout", Input).value = str(
+            self._settings_snapshot["notify_timeout"])
         self._update_settings_dirty()
 
     async def _save_settings(self) -> None:
@@ -2052,6 +2106,17 @@ class MultiDlTui(App[None]):
         if min_free < 0:
             self.notify("Minimum free space cannot be negative.", severity="warning")
             return
+        try:
+            notify_timeout = int(
+                self.query_one("#set-notify-timeout", Input).value)
+        except ValueError:
+            self.notify("Notification duration must be a whole number of seconds.",
+                        severity="warning")
+            return
+        if not 1 <= notify_timeout <= 60:
+            self.notify("Notification duration must be between 1 and 60 seconds.",
+                        severity="warning")
+            return
         updates = {
             "general.download_dir": download_dir,
             "general.concurrent_downloads": concurrency,
@@ -2059,6 +2124,7 @@ class MultiDlTui(App[None]):
             "network.allow_private_hosts": self.query_one("#set-private", Checkbox).value,
             "general.notifications": self.query_one("#set-notify", Checkbox).value,
             "general.play_sound": self.query_one("#set-notify", Checkbox).value,
+            "general.notification_timeout": notify_timeout,
         }
         proxy = self.query_one("#set-proxy", Input).value
         if "•" not in proxy:

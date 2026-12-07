@@ -146,7 +146,11 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   `LinkInput` submits on Enter, inserts a newline on Ctrl+J (Shift+Enter too where the
   terminal reports it — Textual's win32 driver delivers Shift+Enter as plain Enter).
   **Filter** opens link-aware options (audio/video/images, resolution, force/no-archive);
-  Stop requeues; Watch toggles the shared clipboard controller.
+  Stop requeues; Watch toggles the shared clipboard controller. Priority ▲/▼ flash
+  dark-on-lavender while pressed and the chosen direction stays accent in the cell.
+  Toasts use `general.notification_timeout` (1–60 whole seconds, default 4), editable
+  under Settings → Notifications → **Notification duration**; the TUI's `notify`
+  override applies it to every toast unless a call passes its own timeout.
 - **Runner singleton:** `_ensure_runner` is serialized with an asyncio lock. Concurrent
   calls (auto-run tick + Retry/Add/Load Save) could previously start two dispatchers
   sharing one Telethon client/session and archive DB, producing `database is locked`,

@@ -463,3 +463,39 @@ async def test_download_starts_the_runner(tmp_path, monkeypatch):
         assert await _wait_until(started.is_set)
         assert app._runner is not None
         release.set()
+
+
+@pytest.mark.asyncio
+async def test_add_actions_stay_inside_content_at_small_size(tmp_path):
+    app, _queue = make_app(tmp_path)
+    async with app.run_test(size=(100, 20)) as pilot:
+        await pilot.pause()
+        app.query_one("#link-input").text = "https://example.com/a.jpg"
+        await pilot.pause()
+        actions = app.query_one("#add-actions").region
+        content = app.query_one("#content").region
+        assert actions.bottom <= content.bottom - 1  # content border row
+        assert app.query_one("#add-preview").display is True
+
+
+@pytest.mark.asyncio
+async def test_empty_hints_are_hidden_and_buttons_have_no_tooltips(tmp_path):
+    app, _queue = make_app(tmp_path)
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        assert app.query_one("#add-preview").display is False
+        assert app.query_one("#last-used").display is False
+        for button in app.query(Button):
+            assert button.tooltip is None
+
+
+@pytest.mark.asyncio
+async def test_only_the_newest_notification_is_kept(tmp_path):
+    app, _queue = make_app(tmp_path)
+    async with app.run_test(size=(120, 32), notifications=True) as pilot:
+        await pilot.pause()
+        app.notify("first")
+        app.notify("second")
+        await pilot.pause()
+        assert len(app._notifications) == 1
+        assert "second" in next(iter(app._notifications)).message

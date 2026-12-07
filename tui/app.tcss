@@ -79,7 +79,8 @@ Tabs:focus Tab.-active {
 
 .pane { padding: 0 2; }
 .hint { height: auto; color: #8b8799; }
-#add-preview { margin-top: 1; }
+#add-preview { margin-top: 0; }
+#add-actions { dock: bottom; }
 .actions {
     height: auto;
     margin-top: 0;
@@ -91,7 +92,7 @@ Tabs:focus Tab.-active {
 
 #link-input {
     height: 1fr;
-    min-height: 5;
+    min-height: 3;
     margin: 0;
     border: round #7a5cf0;
     background: transparent;
@@ -305,3 +306,12 @@ FilterOptions, SaveLinksModal, LoadSaveModal, LogsScreen { align: center middle;
 .adv-row Input { width: 1fr; }
 
 ProgressBar { height: 1; }
+
+
+ToastRack {
+    dock: top;
+    align: right top;
+    margin-top: 1;
+    margin-bottom: 0;
+    max-height: 30%;
+}

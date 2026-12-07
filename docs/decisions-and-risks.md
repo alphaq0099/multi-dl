@@ -175,7 +175,10 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   amber, errors red, and the header colours FFmpeg/PO state. **Failed** retries;
   **Archive** searches
   SQLite; **Settings** saves
-  non-secret keys; **Logs** is a `Ctrl+L` modal fed by a bounded handler.
+  non-secret keys; **Logs** is a `Ctrl+L` modal fed by a bounded handler. Toast
+  notifications dock top-right and only the newest one is kept (the previous toast
+  is dropped); button tooltips are disabled; the Add Links action row is docked to
+  the pane bottom and empty hint rows are hidden so buttons never cross the box.
 - **Design language** matches the agreed reference: dark low-contrast surfaces, one
   purple accent, floating labels, borderless tables, left-accent download cards, a
   zero-gap rounded chrome, and a bold gradient "Multi-Downloader" wordmark

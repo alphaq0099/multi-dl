@@ -574,6 +574,11 @@ class MultiDlTui(App[None]):
 
     # ------------------------------------------------------------- layout
 
+    def _on_notify(self, event) -> None:
+        """Keep a single notification on screen (the newest one wins)."""
+        self._notifications.clear()
+        super()._on_notify(event)
+
     def compose(self) -> ComposeResult:
         with Vertical(id="frame"):
             with Vertical(id="header-box"):
@@ -647,20 +652,17 @@ class MultiDlTui(App[None]):
     def _compose_add(self) -> ComposeResult:
         with Vertical(classes="pane"):
             yield Static(
-                "Paste links (space or line separated) — Enter downloads · "
-                "Ctrl+J for a new line · right-click pastes.",
+                "Paste links · Enter downloads · Ctrl+J new line · right-click pastes.",
                 classes="hint")
             area = LinkInput(soft_wrap=True, id="link-input")
             area.border_title = "Paste links"
             yield area
             yield Static("", id="add-preview", classes="hint")
             yield Static("", id="last-used", classes="hint")
-            with Horizontal(classes="actions"):
-                yield Button("Filter", id="btn-advanced", tooltip="Filter options for these links")
-                yield Button("Save For Later", id="btn-save-later",
-                             tooltip="Append these links to a named saved list")
-                yield Button("Download", id="btn-download", variant="primary",
-                             tooltip="Queue and start downloading now")
+            with Horizontal(classes="actions", id="add-actions"):
+                yield Button("Filter", id="btn-advanced")
+                yield Button("Save For Later", id="btn-save-later")
+                yield Button("Download", id="btn-download", variant="primary")
 
     def _compose_queue(self) -> ComposeResult:
         with Vertical(classes="pane"):
@@ -673,8 +675,7 @@ class MultiDlTui(App[None]):
             table.add_column("Priority", width=8, key="priority")
             yield table
             with Horizontal(classes="actions queue-actions"):
-                yield Button("Load Save", id="btn-queue-load",
-                             tooltip="Queue and start a saved list")
+                yield Button("Load Save", id="btn-queue-load")
                 yield Static("", classes="actions-fill")
                 yield Button("Remove", id="btn-queue-remove")
                 yield Button("Retry failed", id="btn-queue-retry")
@@ -764,6 +765,8 @@ class MultiDlTui(App[None]):
         await self._refresh_failed()
         await self._refresh_status()
         self._update_watch_button()
+        self.query_one("#add-preview", Static).display = False
+        self.query_one("#last-used", Static).display = False
         if self._demo:
             self._seed_demo()
             self.set_interval(0.5, self._demo_tick)
@@ -1038,10 +1041,14 @@ class MultiDlTui(App[None]):
         added = await self._ingest(urls, start_now=start_now)
         if added:
             self.query_one("#link-input", TextArea).text = ""
-            self.query_one("#add-preview", Static).update(
+            preview = self.query_one("#add-preview", Static)
+            preview.update(
                 f"{len(added)} link(s) queued"
                 + (f" · options: {', '.join(self._task_options)}" if self._task_options else ""))
-            self.query_one("#last-used", Static).update(self._last_used_text())
+            preview.display = True
+            last_used = self.query_one("#last-used", Static)
+            last_used.update(self._last_used_text())
+            last_used.display = True
 
     def _last_used_text(self) -> str:
         if not self._task_options:
@@ -1156,7 +1163,9 @@ class MultiDlTui(App[None]):
         preview = self.query_one("#add-preview", Static)
         if not urls:
             preview.update("")
+            preview.display = False
             return
+        preview.display = True
         blocked = 0
         for url in urls:
             if not check_url(unwrap_media_url(url), allow_private=self._allow_private()).ok:
@@ -1217,7 +1226,9 @@ class MultiDlTui(App[None]):
         if options is None:
             return
         self._task_options = options
-        self.query_one("#last-used", Static).update(self._last_used_text())
+        last_used = self.query_one("#last-used", Static)
+        last_used.update(self._last_used_text())
+        last_used.display = True
 
     # ------------------------------------------------------------- actions
 

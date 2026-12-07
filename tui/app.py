@@ -856,7 +856,7 @@ class MultiDlTui(App[None]):
                     active="nav-add",
                     id="tabs",
                 )
-                yield Static(self._quit_hint(), id="quit-hint")
+                yield Button("Quit", id="btn-quit")
             with ContentSwitcher(initial="tab-add", id="content"):
                 with Vertical(id="tab-add", classes="tab-pane"):
                     yield from self._compose_add()
@@ -888,12 +888,6 @@ class MultiDlTui(App[None]):
 
     def _version_line(self) -> Text:
         return Text(f"⚡ v{self.config.get('version', '')}", style=f"bold {TUI_THEME.accent}")
-
-    def _quit_hint(self) -> Text:
-        hint = Text()
-        hint.append("^q", style=f"bold {TUI_THEME.accent}")
-        hint.append(" Quit", style=MUTED)
-        return hint
 
     def _diagnostics(self) -> Text:
         ffmpeg = "ok" if shutil.which("ffmpeg") else "missing"
@@ -1608,6 +1602,8 @@ class MultiDlTui(App[None]):
             self.action_open_auth_wizard()
         elif button == "btn-watch":
             self.action_toggle_watch()
+        elif button == "btn-quit":
+            self.exit()
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         if event.input.id == "archive-search":

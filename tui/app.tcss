@@ -64,11 +64,19 @@ Tabs:focus Tab.-active {
     color: #efe9ff;
     text-style: bold;
 }
-#quit-hint {
-    width: auto;
-    padding: 0 1 0 2;
-    content-align: right middle;
+#btn-quit {
+    height: 1;
+    min-width: 9;
+    margin-top: 1;
+    margin-left: 1;
+    padding: 0 1;
+    border: none;
+    background: transparent;
+    color: #a7a2b5;
 }
+#btn-quit:hover { background: #241f33; color: #e6ddff; }
+#btn-quit:focus { background: #241f33; color: #e6ddff; }
+#btn-quit.-active { background: #c9b8ff; color: #17131f; }
 
 #content {
     height: 1fr;

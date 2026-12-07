@@ -218,8 +218,8 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
 - **Design language** matches the agreed reference: dark low-contrast surfaces, one
   purple accent, floating labels, borderless tables, left-accent download cards, a
   zero-gap rounded chrome, and a bold gradient "Multi-Downloader" wordmark
-  (terminal fonts cannot be scaled; weight/gradient is the limit). Quit sits in the tab
-  bar; logs are Ctrl+L. Buttons are borderless flat blocks so the widget box *is*
+  (terminal fonts cannot be scaled; weight/gradient is the limit). Quit is a clickable button at the right end of the tab
+  bar (Ctrl+Q still works); logs are Ctrl+L. Buttons are borderless flat blocks so the widget box *is*
   the visible boundary in every state (Textual's `solid` border draws its line a
   half-cell inside the fill, which made idle look smaller and hover look spilled).
   `reverse` and the 5% focus `background-tint` are neutralised: hover raises the

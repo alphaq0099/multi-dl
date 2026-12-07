@@ -892,3 +892,20 @@ async def test_successive_notifications_replace_in_the_same_place(tmp_path):
         assert len(toasts) == 1
         assert toasts[0].region.y == first_y
         assert len(rack.children) == 1
+
+
+@pytest.mark.asyncio
+async def test_quit_button_at_the_end_of_the_tab_bar_exits(tmp_path, monkeypatch):
+    app, _queue = make_app(tmp_path)
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        button = app.query_one("#btn-quit", Button)
+        assert button.label.plain == "Quit"
+        assert button.region.height == 1
+        tabs = app.query_one(Tabs)
+        assert button.region.x >= tabs.region.right
+
+        exited = []
+        monkeypatch.setattr(app, "exit", lambda: exited.append(True))
+        app.on_button_pressed(Button.Pressed(button))
+        assert exited

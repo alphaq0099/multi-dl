@@ -174,7 +174,9 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   percentage and file counter use the engine colour, resolving/waiting phases are
   amber, errors red, and the header colours FFmpeg/PO state. **Failed** retries;
   **Archive** searches
-  SQLite; **Settings** saves
+  SQLite; the **Failed** table also fits the pane (one scrollbar cell reserved),
+  truncating long engine errors with an ellipsis instead of overflowing sideways;
+  **Settings** saves
   non-secret keys; **Logs** is a `Ctrl+L` modal fed by a bounded handler. Toast
   notifications dock top-right and only the newest one is kept (the previous toast
   is dropped); button tooltips are disabled; the Add Links action row is docked to

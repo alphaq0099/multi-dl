@@ -54,7 +54,7 @@ from core.clipboard import (
 from core.config import ConfigManager
 from core.dispatcher import QueueDispatcher
 from core.files import safe_name
-from core.terminal import Style
+from core.terminal import Style, truncate_to_width
 from core.formatting import format_bytes
 from core.gui_tracker import GuiDownloadSlot, GuiMultiBarTracker
 from core.models import QueueItem, TaskStatus
@@ -566,6 +566,7 @@ class MultiDlTui(App[None]):
         self._save_candidates: List[str] = []
         self._queue_signature: List[tuple] = []
         self._queue_widths: Optional[Dict[str, int]] = None
+        self._failed_widths: Optional[Dict[str, int]] = None
         self._failed_signature: List[tuple] = []
         self._watch: Optional[ClipboardWatcherController] = None
         self._watch_on = False
@@ -689,7 +690,10 @@ class MultiDlTui(App[None]):
     def _compose_failed(self) -> ComposeResult:
         with Vertical(classes="pane"):
             table = DataTable(id="failed-table", cursor_type="row", zebra_stripes=False)
-            table.add_columns("#", "Engine", "Link", "Error")
+            table.add_column("#", width=3, key="idx")
+            table.add_column("Engine", width=10, key="engine")
+            table.add_column("Link", width=36, key="link")
+            table.add_column("Error", width=52, key="error")
             yield table
             with Horizontal(classes="actions"):
                 yield Button("Retry selected", id="btn-failed-retry", variant="primary")
@@ -929,19 +933,46 @@ class MultiDlTui(App[None]):
         cell.append("▼", style=bottom_style)
         return cell
 
+    def _failed_column_widths(self, table: DataTable) -> Dict[str, int]:
+        usable = max(40, table.size.width - 1)
+        # 21 = padding (2 x 4 columns) + #/Engine content widths.
+        free = max(26, usable - 21)
+        link = max(16, min(48, (free * 2) // 5))
+        error = max(12, free - link)
+        return {"link": link, "error": error}
+
+    def _fit_failed_columns(self, table: DataTable) -> bool:
+        if table.size.width < 40:
+            return False
+        widths = self._failed_column_widths(table)
+        if widths == self._failed_widths:
+            return False
+        self._failed_widths = widths
+        table.clear(columns=True)
+        table.add_column("#", width=3, key="idx")
+        table.add_column("Engine", width=10, key="engine")
+        table.add_column("Link", width=widths["link"], key="link")
+        table.add_column("Error", width=widths["error"], key="error")
+        return True
+
     async def _refresh_failed(self) -> None:
+        table = self.query_one("#failed-table", DataTable)
+        if self._fit_failed_columns(table):
+            self._failed_signature = None
+        widths = self._failed_widths or self._failed_column_widths(table)
         items = await run_blocking(self.queue.list_all, TaskStatus.FAILED)
         signature = [(i.id, i.error_message or "") for i in items]
         if signature != self._failed_signature:
             self._failed_signature = signature
-            table = self.query_one("#failed-table", DataTable)
             table.clear()
             for index, item in enumerate(items, start=1):
+                error = " ".join((item.error_message or "unknown error").split())
                 table.add_row(
                     str(index),
                     Text(item.backend or "auto", style=TUI_THEME.accent),
-                    item.url,
-                    Text(item.error_message or "unknown error", style=TUI_THEME.error),
+                    truncate_to_width(item.url, widths["link"]),
+                    Text(truncate_to_width(error, widths["error"]),
+                         style=TUI_THEME.error),
                     key=item.id,
                 )
 

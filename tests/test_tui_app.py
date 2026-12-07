@@ -499,3 +499,24 @@ async def test_only_the_newest_notification_is_kept(tmp_path):
         await pilot.pause()
         assert len(app._notifications) == 1
         assert "second" in next(iter(app._notifications)).message
+
+
+@pytest.mark.asyncio
+async def test_failed_table_fits_and_truncates_long_errors(tmp_path):
+    app, queue = make_app(tmp_path)
+    item = queue.add("https://example.com/fail.jpg")
+    queue.mark_status(
+        item.id, TaskStatus.FAILED,
+        error="yt-dlp download failed with fallback firefox cookies: " + "x" * 300)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause()
+        app.action_activate("tab-failed")
+        await pilot.pause()
+        await app._refresh_failed()
+        table = app.query_one("#failed-table", DataTable)
+        assert [str(column.label) for column in table.columns.values()] == [
+            "#", "Engine", "Link", "Error"]
+        assert table.virtual_size.width <= table.scrollable_content_region.width
+        cell = str(table.get_cell_at(Coordinate(0, 3)))
+        assert cell.endswith("...")
+        assert len(cell) <= (app._failed_widths or {})["error"]

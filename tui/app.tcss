@@ -259,7 +259,7 @@ VerticalScroll {
 .settings-row Input { width: 1fr; }
 .settings-row Checkbox { width: auto; height: 1; margin-top: 1; padding: 0; }
 
-FilterOptions, SaveLinksModal, LoadSaveModal, FailureDetailsModal, LogsScreen { align: center middle; }
+FilterOptions, SaveLinksModal, LoadSaveModal, FailureDetailsModal, EngineSettingsModal, EngineConfigModal, LogsScreen { align: center middle; }
 #adv-box {
     width: 64;
     height: auto;
@@ -267,6 +267,24 @@ FilterOptions, SaveLinksModal, LoadSaveModal, FailureDetailsModal, LogsScreen { 
     background: #1a1922;
     border: round #6b4fae;
 }
+#engine-box {
+    width: 92;
+    max-width: 92%;
+    height: 28;
+    max-height: 85%;
+    padding: 1 2;
+    background: #1a1922;
+    border: round #6b4fae;
+}
+#engine-path { height: auto; }
+#engine-preview-scroll {
+    height: 1fr;
+    margin-top: 1;
+    border: none;
+    background: transparent;
+}
+#engine-preview { height: auto; }
+
 #details-box {
     width: 90;
     max-width: 90%;
@@ -285,14 +303,14 @@ FilterOptions, SaveLinksModal, LoadSaveModal, FailureDetailsModal, LogsScreen { 
 }
 #details-error { height: auto; }
 
-#save-box, #load-box {
+#save-box, #load-box, #engine-list-box {
     width: 72;
     height: auto;
     padding: 1 2;
     background: #1a1922;
     border: round #6b4fae;
 }
-#save-box OptionList, #load-box OptionList {
+#save-box OptionList, #load-box OptionList, #engine-list-box OptionList {
     height: auto;
     max-height: 8;
     margin: 1 0;
@@ -300,7 +318,8 @@ FilterOptions, SaveLinksModal, LoadSaveModal, FailureDetailsModal, LogsScreen { 
     background: transparent;
 }
 #save-box OptionList > .option-list--option-highlighted,
-#load-box OptionList > .option-list--option-highlighted {
+#load-box OptionList > .option-list--option-highlighted,
+#engine-list-box OptionList > .option-list--option-highlighted {
     color: #efe9ff;
     background: #2a2340;
 }

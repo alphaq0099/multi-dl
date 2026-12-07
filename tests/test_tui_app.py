@@ -3,7 +3,7 @@
 import asyncio
 
 import pytest
-from textual.widgets import Button, ContentSwitcher, DataTable, Input, Static, Tabs
+from textual.widgets import Button, ContentSwitcher, DataTable, Input, OptionList, Static, Tabs
 from textual.coordinate import Coordinate
 from textual.css.query import NoMatches
 
@@ -685,3 +685,36 @@ async def test_archive_loads_more_when_scrolled_to_the_bottom(tmp_path):
         await pilot.pause()
         assert app._archive_limit == 100
         assert table.row_count == 60
+
+
+@pytest.mark.asyncio
+async def test_engine_settings_modal_and_concurrency_save(tmp_path, monkeypatch):
+    from tui.app import EngineConfigModal, EngineSettingsModal
+
+    opened = []
+    monkeypatch.setattr("tui.app._open_in_editor", lambda path: opened.append(path))
+    app, _queue = make_app(tmp_path)
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        app.action_activate("tab-settings")
+        await pilot.pause()
+        app.action_engine_settings()
+        await pilot.pause()
+        assert isinstance(app.screen, EngineSettingsModal)
+        assert len(app.screen.query_one(OptionList).options) == 6
+
+        app._engine_settings_result("yt-dlp")
+        await pilot.pause()
+        assert isinstance(app.screen, EngineConfigModal)
+        limit = app.screen.query_one("#engine-limit", Input)
+        assert limit.value == str(app.config.get_engine_limit("yt-dlp"))
+        preview = str(app.screen.query_one("#engine-preview", Static).content)
+        assert "--merge-output-format" in preview
+        assert "hunter2" not in preview
+
+        await pilot.click("#engine-open")
+        assert opened and opened[0].name == "yt-dlp.conf"
+
+        limit.value = "4"
+        await pilot.click("#engine-save")
+        assert await _wait_until(lambda: app.config.get_engine_limit("yt-dlp") == 4)

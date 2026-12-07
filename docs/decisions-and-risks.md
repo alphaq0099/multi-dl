@@ -196,7 +196,12 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   last line of multi-line output and removes `ERROR:` markers, so the table shows
   the root cause instead of the wrapper. Clearing/removing the last item forces the
   Failed/Queue refresh with a `None` signature so empty results also clear the
-  rows. **Settings** saves non-secret keys; **Logs** is a `Ctrl+L` modal fed by a
+  rows. **Settings** exposes an Engines group: **Engine settings** lists each engine's
+  concurrency and native config file, and opens a per-engine modal with the
+  concurrency input, a masked read-only config preview, **Open in editor** (default
+  OS app), optional **Create from example**, and Save (writes `engine_limits`).
+  Engine-native options stay in `configs/*` and `config edit`/`config set` in the
+  CLI. **Settings** saves non-secret global keys; **Logs** is a `Ctrl+L` modal fed by a
   bounded handler. Toast
   notifications dock top-right and only the newest one is kept (the previous toast
   is dropped); button tooltips are disabled; the Add Links action row is docked to

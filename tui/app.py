@@ -9,12 +9,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import re
 import shutil
+import subprocess
+import sys
 import tempfile
 from collections import deque
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import urlparse
 
 from rich.markup import escape
@@ -52,6 +55,7 @@ from core.clipboard import (
     get_clipboard_text,
 )
 from core.config import ConfigManager
+from core.config_preview import mask_config_text
 from core.dispatcher import QueueDispatcher
 from core.error_text import error_reason
 from core.files import safe_name
@@ -81,6 +85,29 @@ TUI_THEME = Theme(
 )
 
 ARCHIVE_PAGE_SIZE = 50
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+ENGINE_ORDER = ("yt-dlp", "gallery-dl", "telegram-dl", "terabox-dl",
+                "cyberdrop-dl", "anypic-dl")
+FALLBACK_CONFIG_FILES = {
+    "yt-dlp": "configs/yt-dlp.conf",
+    "gallery-dl": "configs/gallery-dl.json",
+    "telegram-dl": "configs/telegram-dl.json",
+    "terabox-dl": "configs/terabox-dl.json",
+    "cyberdrop-dl": "configs/cyberdrop-dl.json",
+    "anypic-dl": "configs/anypic-dl.json",
+}
+
+
+def _open_in_editor(path: Path) -> None:
+    """Open a config file in the OS default app."""
+    target = str(path)
+    if sys.platform == "win32":
+        os.startfile(target)  # type: ignore[attr-defined]
+    elif sys.platform == "darwin":
+        subprocess.Popen(["open", target])
+    else:
+        subprocess.Popen(["xdg-open", target])
 
 MUTED = "#8b8b99"
 DIM = "#6f6f7d"
@@ -415,6 +442,124 @@ class FailureDetailsModal(ModalScreen[None]):
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         self.dismiss(None)
+
+    def action_close(self) -> None:
+        self.dismiss(None)
+
+
+class EngineSettingsModal(ModalScreen[Optional[str]]):
+    """Pick an engine to inspect or edit its native config."""
+
+    BINDINGS = [("escape", "close", "Close")]
+
+    def __init__(self, engines: List[Tuple[str, int, Path]]) -> None:
+        super().__init__()
+        self.engines = engines
+
+    def compose(self) -> ComposeResult:
+        with Container(id="engine-list-box"):
+            yield Static("Engine settings", classes="modal-title")
+            yield Static(
+                "Max concurrent = simultaneous downloads for that engine. "
+                "Native configs open in your default editor.",
+                classes="hint")
+            yield OptionList(
+                *[Option(f"{engine:<14} {limit:>2}   {path.name}", id=engine)
+                  for engine, limit, path in self.engines],
+                id="engine-list")
+            with Horizontal(classes="actions"):
+                yield Button("Close", id="engine-list-close")
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        event.stop()
+        self.dismiss(str(event.option.id or ""))
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss(None)
+
+    def action_close(self) -> None:
+        self.dismiss(None)
+
+
+class EngineConfigModal(ModalScreen[Optional[Tuple[str, int]]]):
+    """Per-engine concurrency and a masked preview of the native config."""
+
+    BINDINGS = [("escape", "close", "Close")]
+
+    def __init__(self, engine: str, path: Path, concurrency: int) -> None:
+        super().__init__()
+        self.engine = engine
+        self.path = Path(path)
+        self.concurrency = concurrency
+
+    def _example_path(self) -> Path:
+        return self.path.with_name(f"{self.path.stem}.example{self.path.suffix}")
+
+    def compose(self) -> ComposeResult:
+        exists = self.path.exists()
+        example = self._example_path()
+        open_button = Button("Open in editor", id="engine-open")
+        open_button.disabled = not exists
+        with Container(id="engine-box"):
+            yield Static(f"{self.engine} settings", classes="modal-title")
+            yield Static(f"Config file: {self.path}", id="engine-path",
+                         classes="hint")
+            yield Static("exists" if exists else "missing", id="engine-file-state",
+                         classes="hint")
+            with Horizontal(classes="settings-row"):
+                yield Label("Max concurrent")
+                yield Input(str(self.concurrency), id="engine-limit")
+            yield Static("Preview — obvious credentials are masked.", classes="hint")
+            with VerticalScroll(id="engine-preview-scroll"):
+                yield Static(Text(mask_config_text(self.path)), id="engine-preview")
+            with Horizontal(classes="actions"):
+                if not exists and example.exists():
+                    yield Button("Create from example", id="engine-create")
+                yield open_button
+                yield Button("Save", id="engine-save", variant="primary")
+                yield Button("Close", id="engine-close")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        button = event.button.id or ""
+        if button == "engine-close":
+            self.dismiss(None)
+            return
+        if button == "engine-open":
+            try:
+                _open_in_editor(self.path)
+            except Exception as exc:
+                self.app.notify(f"Could not open the editor: {exc}", severity="error")
+            else:
+                self.app.notify(f"Opened {self.path.name} in the default app.")
+            return
+        if button == "engine-create":
+            try:
+                shutil.copyfile(self._example_path(), self.path)
+            except Exception as exc:
+                self.app.notify(f"Could not create the config: {exc}", severity="error")
+                return
+            self.query_one("#engine-preview", Static).update(
+                Text(mask_config_text(self.path)))
+            self.query_one("#engine-file-state", Static).update("exists")
+            open_button = self.query_one("#engine-open", Button)
+            open_button.disabled = False
+            create_buttons = self.query("#engine-create")
+            if create_buttons:
+                create_buttons.first(Button).display = False
+            self.app.notify(f"Created {self.path.name} from the example.")
+            return
+        if button == "engine-save":
+            raw = self.query_one("#engine-limit", Input).value.strip()
+            try:
+                value = int(raw)
+            except ValueError:
+                self.app.notify("Concurrency must be a number.", severity="warning")
+                return
+            if not 1 <= value <= 16:
+                self.app.notify("Concurrency must be between 1 and 16.",
+                                severity="warning")
+                return
+            self.dismiss((self.engine, value))
 
     def action_close(self) -> None:
         self.dismiss(None)
@@ -800,6 +945,13 @@ class MultiDlTui(App[None]):
                     yield Label("Completion chime")
                     yield Checkbox(value=bool(self.config.notifications_enabled),
                                    id="set-notify", compact=True)
+            with Vertical(classes="settings-group"):
+                yield Static("Engines", classes="group-title")
+                yield Static("Per-engine concurrency and native config files.",
+                             classes="hint")
+                with Horizontal(classes="settings-row"):
+                    yield Label("Engine settings")
+                    yield Button("Open…", id="btn-engine-settings")
             with Horizontal(classes="actions"):
                 yield Button("Save", id="btn-save", variant="primary")
                 yield Button("Open auth wizard (CLI)", id="btn-auth")
@@ -1374,6 +1526,8 @@ class MultiDlTui(App[None]):
         elif button == "btn-archive-refresh":
             asyncio.create_task(self._refresh_archive(
                 self.query_one("#archive-search", Input).value.strip(), reset=True))
+        elif button == "btn-engine-settings":
+            self.action_engine_settings()
         elif button == "btn-save":
             asyncio.create_task(self._save_settings())
         elif button == "btn-auth":
@@ -1565,6 +1719,50 @@ class MultiDlTui(App[None]):
         self._failed_signature = None
         await self._refresh_failed()
         self.notify(f"Cleared {count} failed item(s)")
+
+    def _engine_config_path(self, engine: str) -> Path:
+        cfg = self.config.get_backend_config(engine)
+        raw = cfg.get("config_file") if isinstance(cfg, dict) else None
+        if not raw:
+            raw = FALLBACK_CONFIG_FILES.get(engine, f"configs/{engine}.conf")
+        path = Path(str(raw))
+        if not path.is_absolute():
+            path = PROJECT_ROOT / path
+        return path
+
+    def _engine_rows(self) -> List[Tuple[str, int, Path]]:
+        return [(engine, self.config.get_engine_limit(engine),
+                 self._engine_config_path(engine))
+                for engine in ENGINE_ORDER]
+
+    def action_engine_settings(self) -> None:
+        self.push_screen(EngineSettingsModal(self._engine_rows()),
+                         self._engine_settings_result)
+
+    def _engine_settings_result(self, engine: Optional[str]) -> None:
+        if not engine:
+            return
+        for name, limit, path in self._engine_rows():
+            if name == engine:
+                self.push_screen(EngineConfigModal(name, path, limit),
+                                 self._engine_config_result)
+                return
+
+    def _engine_config_result(self, result: Optional[Tuple[str, int]]) -> None:
+        if not result:
+            return
+        engine, limit = result
+        asyncio.create_task(self._save_engine_limit(engine, limit))
+
+    async def _save_engine_limit(self, engine: str, limit: int) -> None:
+        try:
+            await run_blocking(self.config.update_many,
+                               {f"engine_limits.{engine}": limit})
+        except Exception as exc:
+            self.notify(f"Could not save {engine} concurrency: {exc}",
+                        severity="error")
+            return
+        self.notify(f"{engine} concurrency set to {limit}.")
 
     async def _save_settings(self) -> None:
         updates = {

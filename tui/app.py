@@ -25,7 +25,7 @@ from urllib.parse import urlparse
 from rich.markup import escape
 from rich.text import Text
 from textual import events
-from textual.app import App, ComposeResult
+from textual.app import App, ComposeResult, SuspendNotSupported
 from textual.color import Color
 from textual.containers import Container, Horizontal, Vertical, VerticalScroll
 from textual.coordinate import Coordinate
@@ -1600,7 +1600,7 @@ class MultiDlTui(App[None]):
         elif button == "btn-save":
             asyncio.create_task(self._save_settings())
         elif button == "btn-auth":
-            self.notify("Run `python multi-dl.py auth` in another terminal.", title="CLI wizard")
+            self.action_open_auth_wizard()
         elif button == "btn-watch":
             asyncio.create_task(self.action_toggle_watch())
 
@@ -1803,6 +1803,23 @@ class MultiDlTui(App[None]):
         return [(engine, self.config.get_engine_limit(engine),
                  self._engine_config_path(engine))
                 for engine in ENGINE_ORDER]
+
+    def _auth_command(self) -> List[str]:
+        return [sys.executable, str(PROJECT_ROOT / "multi-dl.py"), "auth"]
+
+    def action_open_auth_wizard(self) -> None:
+        command = self._auth_command()
+        try:
+            with self.suspend():
+                subprocess.call(command, cwd=str(PROJECT_ROOT))
+        except SuspendNotSupported:
+            self.notify(
+                "Suspend is not supported here. Run in another terminal: "
+                + " ".join(command),
+                severity="warning", title="CLI wizard")
+            return
+        self.config.load()
+        self.notify("Auth wizard finished.", title="CLI wizard")
 
     def action_engine_settings(self) -> None:
         self.push_screen(EngineSettingsModal(self._engine_rows()),

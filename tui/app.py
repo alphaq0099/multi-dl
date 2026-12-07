@@ -1134,9 +1134,10 @@ class MultiDlTui(App[None]):
         self._tick_busy = True
         try:
             if self._runner is not None and self._runner.done():
-                self._runner = None
+                runner, self._runner = self._runner, None
                 self._runner_state = "Idle"
                 self._update_queue_control()
+                self._report_batch(runner)
             if (self._auto_run and self._runner is None
                     and await run_blocking(self.queue.count_remaining) > 0):
                 await self._ensure_runner()
@@ -1386,6 +1387,39 @@ class MultiDlTui(App[None]):
             self._archive_loading = False
 
     # ------------------------------------------------------------- runner
+
+    def _report_batch(self, runner: asyncio.Task) -> None:
+        """Toast the batch result so skipped duplicates are not silent."""
+        if runner.cancelled():
+            return
+        try:
+            report = runner.result()
+        except asyncio.CancelledError:
+            return
+        except Exception as exc:  # pragma: no cover - defensive
+            logging.getLogger(__name__).warning("Batch task failed: %s", exc)
+            return
+        skipped = int(getattr(report, "skipped_count", 0) or 0)
+        failed = int(getattr(report, "failed_count", 0) or 0)
+        succeeded = int(getattr(report, "succeeded_count", 0) or 0)
+        if not (skipped or failed):
+            return
+        if skipped and not failed and not succeeded:
+            self.notify(
+                f"Already downloaded — skipped {skipped} item(s). "
+                "Use Advanced → Force re-download to fetch again.",
+                severity="information", title="Skipped")
+            return
+        parts = []
+        if succeeded:
+            parts.append(f"{succeeded} completed")
+        if skipped:
+            parts.append(f"{skipped} skipped")
+        if failed:
+            parts.append(f"{failed} failed")
+        self.notify("Batch finished — " + ", ".join(parts),
+                    severity="warning" if failed else "information",
+                    title="Batch")
 
     async def _ensure_runner(self) -> None:
         if not self.run_dispatcher:

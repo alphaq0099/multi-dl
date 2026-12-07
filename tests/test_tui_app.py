@@ -13,7 +13,7 @@ from core import saved_links
 from core.archive import ArchiveManager
 from core.config import ConfigManager
 from core.dispatcher import QueueDispatcher
-from core.models import ArchiveEntry, MediaType, TaskStatus
+from core.models import ArchiveEntry, BatchSummaryReport, MediaType, TaskStatus
 from core.queue_manager import QueueManager
 from tui.app import DownloadCard, LinkInput, MultiDlTui, QueueTable, _classify_links, _engine_color
 
@@ -1016,3 +1016,23 @@ async def test_concurrent_ensure_runner_starts_only_one_batch(tmp_path, monkeypa
         assert len(started) == 1
         assert app._runner is not None
         release.set()
+
+
+@pytest.mark.asyncio
+async def test_finished_batch_reports_skipped_duplicates(tmp_path):
+    app, _queue = make_app(tmp_path)
+    async with app.run_test(size=(120, 32), notifications=True) as pilot:
+        await pilot.pause()
+
+        async def fake_run():
+            return BatchSummaryReport(total_items=1, skipped_count=1)
+
+        app._runner = asyncio.create_task(fake_run())
+        await asyncio.sleep(0.05)
+        await app._tick()
+        await pilot.pause()
+        assert app._runner is None
+        assert len(app._notifications) == 1
+        message = next(iter(app._notifications)).message
+        assert "skipped" in message.lower()
+        assert "Force re-download" in message

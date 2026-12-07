@@ -219,7 +219,10 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   (the rack is cleared before adding the new toast, so it replaces in place); the
   Watch toggle is a one-row `○ watch`/`● watch` control with hover/press colours;
   button tooltips are disabled; the Add Links action row is docked at the pane bottom
-  and empty hint rows are hidden so buttons never cross the box.
+  and empty hint rows are hidden so buttons never cross the box. A finished batch
+  toasts its counts; when every item was deduped the toast says **Already downloaded**
+  and points at Advanced → **Force re-download**, because skipped items never appear
+  as download cards.
 - **Colour pass:** header/tab bar get a 3–4% purple wash, table headers are lavender,
   Queue/Failed/Archive engine cells use the engine palette, and the status bar colours
   Running green / Paused-Stopping amber / failed red; the purple accent remains for

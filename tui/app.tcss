@@ -178,6 +178,11 @@ Button:disabled {
 }
 #btn-watch.on { color: #34d399; }
 
+.archive-top { height: 3; width: 1fr; }
+#archive-search { width: 1fr; margin: 0 1 0 0; }
+#btn-archive-refresh { width: auto; }
+#archive-empty { height: auto; }
+
 DataTable {
     height: 1fr;
     background: transparent;

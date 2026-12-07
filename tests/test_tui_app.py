@@ -569,3 +569,42 @@ async def test_clear_failed_removes_the_rows(tmp_path):
         await pilot.pause()
         assert queue.list_all() == []
         assert table.row_count == 0
+
+
+@pytest.mark.asyncio
+async def test_archive_table_fits_truncates_and_shows_entries(tmp_path):
+    app, _queue = make_app(tmp_path)
+    app.archive.add_entry(ArchiveEntry(
+        url="https://example.com/" + "u" * 120,
+        file_path=str(tmp_path / "file.jpg"),
+        file_name="a-very-long-archive-file-name-" + "x" * 120 + ".jpg",
+        backend="gallery-dl", file_size=1_234_567, source_site="example-site",
+        media_type=MediaType.IMAGE,
+    ))
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause()
+        app.action_activate("tab-archive")
+        await pilot.pause()
+        await app._refresh_archive()
+        table = app.query_one("#archive-table", DataTable)
+        assert [str(column.label) for column in table.columns.values()] == [
+            "File", "Engine", "Site", "Size", "Downloaded"]
+        assert table.virtual_size.width <= table.scrollable_content_region.width
+        file_cell = str(table.get_cell_at(Coordinate(0, 0)))
+        assert file_cell.endswith("...")
+        assert not app.query_one("#archive-empty").display
+        search = app.query_one("#archive-search", Input)
+        refresh = app.query_one("#btn-archive-refresh", Button)
+        assert search.region.y == refresh.region.y
+
+
+@pytest.mark.asyncio
+async def test_archive_empty_state(tmp_path):
+    app, _queue = make_app(tmp_path)
+    async with app.run_test(size=(100, 30)) as pilot:
+        await pilot.pause()
+        app.action_activate("tab-archive")
+        await pilot.pause()
+        await app._refresh_archive()
+        assert app.query_one("#archive-table", DataTable).row_count == 0
+        assert app.query_one("#archive-empty", Static).display is True

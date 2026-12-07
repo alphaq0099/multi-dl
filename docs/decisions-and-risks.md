@@ -179,7 +179,11 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   percentage and file counter use the engine colour, resolving/waiting phases are
   amber, errors red, and the header colours FFmpeg/PO state. **Failed** retries;
   **Archive** searches
-  SQLite; the **Failed** table also fits the pane (one scrollbar cell reserved),
+  SQLite; **Archive** puts the search box and Refresh on one top row (freeing the
+  rest of the pane for the table), fits File/Engine/Site/Size/Downloaded to the
+  pane with no horizontal scrollbar, right-aligns Size and the date, truncates
+  long names with an ellipsis, shows an empty-state line, and reloads when the
+  tab opens. The **Failed** table also fits the pane (one scrollbar cell reserved),
   truncating long engine errors with an ellipsis instead of overflowing sideways;
   The Failed actions are Clear failed · Details · Retry all · Retry selected;
   Details opens a modal with link/engine/host/added time, a normalized **Reason**

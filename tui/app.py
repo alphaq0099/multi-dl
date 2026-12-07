@@ -614,6 +614,8 @@ class MultiDlTui(App[None]):
         self._queue_signature: List[tuple] = []
         self._queue_widths: Optional[Dict[str, int]] = None
         self._failed_widths: Optional[Dict[str, int]] = {"link": 36, "error": 52}
+        self._archive_widths: Optional[Dict[str, int]] = None
+        self._archive_signature: Optional[List[tuple]] = []
         self._failed_signature: Optional[List[tuple]] = []
         self._watch: Optional[ClipboardWatcherController] = None
         self._watch_on = False
@@ -750,12 +752,17 @@ class MultiDlTui(App[None]):
 
     def _compose_archive(self) -> ComposeResult:
         with Vertical(classes="pane"):
-            yield Input(placeholder="Search file names or URLs…", id="archive-search")
-            table = DataTable(id="archive-table", cursor_type="row", zebra_stripes=False)
-            table.add_columns("File", "Engine", "Site", "Size", "Downloaded")
-            yield table
-            with Horizontal(classes="actions"):
+            with Horizontal(classes="archive-top"):
+                yield Input(placeholder="Search file names or URLs…", id="archive-search")
                 yield Button("Refresh", id="btn-archive-refresh")
+            table = DataTable(id="archive-table", cursor_type="row", zebra_stripes=False)
+            table.add_column("File", width=48, key="file")
+            table.add_column("Engine", width=10, key="engine")
+            table.add_column("Site", width=12, key="site")
+            table.add_column("Size", width=9, key="size")
+            table.add_column("Downloaded", width=16, key="downloaded")
+            yield table
+            yield Static("No archived files yet.", id="archive-empty", classes="hint")
 
     def _compose_settings(self) -> ComposeResult:
         with VerticalScroll(classes="pane"):
@@ -815,6 +822,7 @@ class MultiDlTui(App[None]):
         await self._refresh_downloads()
         await self._refresh_queue()
         await self._refresh_failed()
+        await self._refresh_archive()
         await self._refresh_status()
         self._update_watch_button()
         self.query_one("#add-preview", Static).display = False
@@ -1041,18 +1049,56 @@ class MultiDlTui(App[None]):
             self._selected_slot = None
         self.query_one("#downloads-empty", Static).display = not active
 
+    def _archive_column_widths(self, table: DataTable) -> Dict[str, int]:
+        usable = max(40, table.size.width - 1)
+        # 57 = padding (2 x 5 columns) + Engine/Site/Size/Downloaded content.
+        file_width = max(16, usable - 57)
+        return {"file": file_width, "engine": 10, "site": 12, "size": 9,
+                "downloaded": 16}
+
+    def _fit_archive_columns(self, table: DataTable) -> bool:
+        if table.size.width < 40:
+            return False
+        widths = self._archive_column_widths(table)
+        if widths == self._archive_widths:
+            return False
+        self._archive_widths = widths
+        table.clear(columns=True)
+        table.add_column("File", width=widths["file"], key="file")
+        table.add_column("Engine", width=widths["engine"], key="engine")
+        table.add_column("Site", width=widths["site"], key="site")
+        table.add_column("Size", width=widths["size"], key="size")
+        table.add_column("Downloaded", width=widths["downloaded"], key="downloaded")
+        return True
+
     async def _refresh_archive(self, query: str = "") -> None:
+        table = self.query_one("#archive-table", DataTable)
+        if self._fit_archive_columns(table):
+            self._archive_signature = None
+        widths = self._archive_widths or self._archive_column_widths(table)
         if query:
             entries = await run_blocking(self.archive.search, query)
         else:
             entries = await run_blocking(self.archive.list_recent, 100)
-        table = self.query_one("#archive-table", DataTable)
-        table.clear()
-        for entry in entries:
-            size = format_bytes(entry.file_size) if entry.file_size else "—"
-            when = (entry.downloaded_at.strftime("%Y-%m-%d %H:%M")
-                    if hasattr(entry.downloaded_at, "strftime") else str(entry.downloaded_at)[:16])
-            table.add_row(entry.file_name, entry.backend, entry.source_site or "—", size, when)
+        signature = [(entry.url, entry.file_name, entry.file_size,
+                      entry.source_site, str(entry.downloaded_at)) for entry in entries]
+        if signature != self._archive_signature:
+            self._archive_signature = signature
+            table.clear()
+            for entry in entries:
+                size = Text(format_bytes(entry.file_size) if entry.file_size else "—",
+                            justify="right")
+                when = (entry.downloaded_at.strftime("%Y-%m-%d %H:%M")
+                        if hasattr(entry.downloaded_at, "strftime")
+                        else str(entry.downloaded_at)[:16])
+                table.add_row(
+                    truncate_to_width(entry.file_name or "—", widths["file"]),
+                    truncate_to_width(entry.backend or "—", widths["engine"]),
+                    truncate_to_width(entry.source_site or "—", widths["site"]),
+                    size,
+                    Text(when, justify="right"),
+                )
+        self.query_one("#archive-empty", Static).display = not entries
 
     # ------------------------------------------------------------- runner
 
@@ -1325,6 +1371,8 @@ class MultiDlTui(App[None]):
                 asyncio.create_task(self._refresh_queue())
             elif tab_id == "nav-failed":
                 asyncio.create_task(self._refresh_failed())
+            elif tab_id == "nav-archive":
+                asyncio.create_task(self._refresh_archive())
 
     def action_focus_input(self) -> None:
         self.action_activate("tab-add")

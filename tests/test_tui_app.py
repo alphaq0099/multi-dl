@@ -896,14 +896,25 @@ async def test_successive_notifications_replace_in_the_same_place(tmp_path):
 
 @pytest.mark.asyncio
 async def test_quit_button_at_the_end_of_the_tab_bar_exits(tmp_path, monkeypatch):
+    from textual.color import Color
+
     app, _queue = make_app(tmp_path)
     async with app.run_test(size=(120, 32)) as pilot:
         await pilot.pause()
         button = app.query_one("#btn-quit", Button)
         assert button.label.plain == "Quit"
-        assert button.region.height == 1
+        assert button.region.height == 3
         tabs = app.query_one(Tabs)
         assert button.region.x >= tabs.region.right
+
+        await pilot.hover("#btn-quit")
+        await pilot.pause()
+        assert button.styles.background == Color.parse("#3a1f24")
+
+        button.add_class("-active")
+        await pilot.pause()
+        assert button.styles.background == Color.parse("#f87171")
+        button.remove_class("-active")
 
         exited = []
         monkeypatch.setattr(app, "exit", lambda: exited.append(True))

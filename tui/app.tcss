@@ -65,18 +65,17 @@ Tabs:focus Tab.-active {
     text-style: bold;
 }
 #btn-quit {
-    height: 1;
+    height: 3;
     min-width: 9;
-    margin-top: 1;
     margin-left: 1;
-    padding: 0 1;
+    padding: 0 2;
     border: none;
     background: transparent;
     color: #a7a2b5;
 }
-#btn-quit:hover { background: #241f33; color: #e6ddff; }
-#btn-quit:focus { background: #241f33; color: #e6ddff; }
-#btn-quit.-active { background: #c9b8ff; color: #17131f; }
+#btn-quit:hover { background: #3a1f24; color: #f87171; }
+#btn-quit:focus { background: #3a1f24; color: #f87171; }
+#btn-quit.-active { background: #f87171; color: #1a0b0d; }
 
 #content {
     height: 1fr;

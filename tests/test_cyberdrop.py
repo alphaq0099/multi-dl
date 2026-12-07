@@ -424,3 +424,16 @@ def test_google_drive_is_supported_and_routed_to_cyberdrop():
     sentinel = object()
     router = URLRouter({"cyberdrop-dl": sentinel, "yt-dlp": object()})
     assert router.route("https://drive.google.com/drive/folders/abc") is sentinel
+
+
+def test_yandex_disk_is_supported_and_routed_to_cyberdrop():
+    backend = CyberdropDlBackend({})
+    for url in ("https://disk.yandex.com/d/abc",
+                "https://disk.yandex.ru/d/abc",
+                "https://yadi.sk/d/abc",
+                "https://disk.360.yandex.com/abc"):
+        assert backend.can_handle(url)
+
+    sentinel = object()
+    router = URLRouter({"cyberdrop-dl": sentinel, "yt-dlp": object()})
+    assert router.route("https://disk.yandex.com/d/abc") is sentinel

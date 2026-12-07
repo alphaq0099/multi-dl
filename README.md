@@ -30,7 +30,7 @@
 | **`gallery-dl`** | Imgur, Reddit, Twitter/X, Instagram, Pixiv, Danbooru, ArtStation, Flickr, DeviantArt, 300+ image boards | High-speed batch image downloads, album metadata parsing, custom naming |
 | **`terabox-dl`** | TeraBox cloud shares (`terabox.com`, `1024tera.com`, `teraboxlink.com`, `mirrobox.com`, etc.) | Direct link scraper, multi-chunk sequential streaming, HTTP Range resume |
 | **`telegram-dl`** | Telegram public channels, private channels, groups, and topic forums (`t.me/...`) | Native Telethon MTProto client, interactive login wizard, session reuse |
-| **`cyberdrop-dl`** | Bunkr, Pixeldrain, Catbox, Gofile, Saint.to, Mega.nz, Google Drive folders, forum aggregators, locker crawlers | Multi-threaded locker crawling, dynamic sandbox, automatic retry |
+| **`cyberdrop-dl`** | Bunkr, Pixeldrain, Catbox, Gofile, Saint.to, Mega.nz, Google Drive folders, Yandex Disk, forum aggregators, locker crawlers | Multi-threaded locker crawling, dynamic sandbox, automatic retry |
 | **`anypic-dl`** | Any image-bearing webpage, personal blogs, direct picture links with no dedicated extractor | Smart full-resolution image discovery, static HTML & dynamic page parsing |
 
 ---

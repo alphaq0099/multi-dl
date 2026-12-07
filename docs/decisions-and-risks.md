@@ -153,8 +153,9 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   a `NoneType.is_user_authorized` close race and truncated Telegram streams. One runner
   now owns the batch; retries reuse it.
 - **Google Drive** (`drive.google.com`, `docs.google.com`,
-  `drive.usercontent.google.com`) routes to `cyberdrop-dl`, whose Drive crawler
-  supports folders; yt-dlp remains the last-resort failover. Previously the Drive
+  `drive.usercontent.google.com`) and **Yandex Disk** (`disk.yandex.com`,
+  `disk.yandex.ru`, `yadi.sk`, `disk.360.yandex.*`) route to `cyberdrop-dl`, whose
+  crawler supports them; yt-dlp remains the last-resort failover. Previously the Drive
   hosts were missing from the adapter/router, so Drive fell through to yt-dlp and
   surfaced its internal TypeError instead of a clean scrape error.
 - **Queue** is a real table (`# Engine Link Host Destination Priority`) whose column

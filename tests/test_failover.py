@@ -73,3 +73,10 @@ def test_cyberdrop_chain_falls_back_to_ytdlp_for_drive():
     chosen = choose_failover(
         "cyberdrop-dl", "https://drive.google.com/drive/folders/abc", backends, {})
     assert chosen is backends["yt-dlp"]
+
+
+def test_cyberdrop_chain_falls_back_to_ytdlp_for_yandex_disk():
+    backends = {"yt-dlp": _backend("yt-dlp")}
+    chosen = choose_failover(
+        "cyberdrop-dl", "https://disk.yandex.com/d/abc", backends, {})
+    assert chosen is backends["yt-dlp"]

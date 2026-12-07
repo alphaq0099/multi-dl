@@ -29,6 +29,12 @@ class URLRouter:
         "drive.google.com": "cyberdrop-dl",
         "docs.google.com": "cyberdrop-dl",
         "drive.usercontent.google.com": "cyberdrop-dl",
+        # Yandex Disk (cyberdrop-dl crawler; yt-dlp is the failover)
+        "disk.yandex.com": "cyberdrop-dl",
+        "disk.yandex.ru": "cyberdrop-dl",
+        "yadi.sk": "cyberdrop-dl",
+        "disk.360.yandex.com": "cyberdrop-dl",
+        "disk.360.yandex.ru": "cyberdrop-dl",
         "twitch.tv": "yt-dlp",
         "www.twitch.tv": "yt-dlp",
         "tiktok.com": "yt-dlp",

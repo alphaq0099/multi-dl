@@ -627,3 +627,61 @@ async def test_archive_refits_after_the_tab_gets_its_width(tmp_path):
         table = app.query_one("#archive-table", DataTable)
         assert app._archive_widths["file"] > 48
         assert table.virtual_size.width <= table.scrollable_content_region.width
+
+
+@pytest.mark.asyncio
+async def test_archive_loads_50_then_more_incrementally(tmp_path):
+    app, _queue = make_app(tmp_path)
+    for index in range(120):
+        app.archive.add_entry(ArchiveEntry(
+            url=f"https://example.com/{index}",
+            file_path=str(tmp_path / f"{index}.jpg"),
+            file_name=f"file-{index}.jpg", backend="gallery-dl",
+            file_size=1000 + index, source_site="example",
+            media_type=MediaType.IMAGE,
+        ))
+    async with app.run_test(size=(120, 30)) as pilot:
+        await pilot.pause()
+        app.action_activate("tab-archive")
+        await asyncio.sleep(0.7)
+        await pilot.pause()
+        table = app.query_one("#archive-table", DataTable)
+        assert app._archive_limit == 50
+        assert table.row_count == 50
+        assert app._archive_has_more
+
+        await app._load_more_archive()
+        await pilot.pause()
+        assert app._archive_limit == 100
+        assert table.row_count == 100
+        assert app._archive_has_more
+
+        await app._load_more_archive()
+        await pilot.pause()
+        assert app._archive_limit == 150
+        assert table.row_count == 120
+        assert not app._archive_has_more
+
+
+@pytest.mark.asyncio
+async def test_archive_loads_more_when_scrolled_to_the_bottom(tmp_path):
+    app, _queue = make_app(tmp_path)
+    for index in range(60):
+        app.archive.add_entry(ArchiveEntry(
+            url=f"https://example.com/s{index}",
+            file_path=str(tmp_path / f"s{index}.jpg"),
+            file_name=f"scrolled-{index}.jpg", backend="gallery-dl",
+            file_size=1000, source_site="example", media_type=MediaType.IMAGE,
+        ))
+    async with app.run_test(size=(120, 24)) as pilot:
+        await pilot.pause()
+        app.action_activate("tab-archive")
+        await asyncio.sleep(0.7)
+        table = app.query_one("#archive-table", DataTable)
+        assert table.row_count == 50
+        table.scroll_to(y=table.virtual_size.height, animate=False)
+        await pilot.pause()
+        await app._tick()
+        await pilot.pause()
+        assert app._archive_limit == 100
+        assert table.row_count == 60

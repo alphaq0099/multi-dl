@@ -263,28 +263,21 @@ class ArchiveManager:
             conn.commit()
             return cursor.rowcount
 
-    def search(self, query: str, backend: Optional[str] = None) -> List[ArchiveEntry]:
-        """Search downloads by filename or URL."""
+    def search(self, query: str, backend: Optional[str] = None,
+               limit: Optional[int] = None) -> List[ArchiveEntry]:
+        """Search downloads by filename or URL, newest first."""
         with self._get_connection() as conn:
             wildcard = f"%{query}%"
+            sql = "SELECT * FROM downloads WHERE (file_name LIKE ? OR url LIKE ?)"
+            params = [wildcard, wildcard]
             if backend:
-                cursor = conn.execute(
-                    """
-                    SELECT * FROM downloads 
-                    WHERE (file_name LIKE ? OR url LIKE ?) AND backend = ?
-                    ORDER BY downloaded_at DESC
-                    """,
-                    (wildcard, wildcard, backend)
-                )
-            else:
-                cursor = conn.execute(
-                    """
-                    SELECT * FROM downloads 
-                    WHERE file_name LIKE ? OR url LIKE ?
-                    ORDER BY downloaded_at DESC
-                    """,
-                    (wildcard, wildcard)
-                )
+                sql += " AND backend = ?"
+                params.append(backend)
+            sql += " ORDER BY downloaded_at DESC"
+            if limit is not None:
+                sql += " LIMIT ?"
+                params.append(int(limit))
+            cursor = conn.execute(sql, params)
             return [self._row_to_entry(row) for row in cursor.fetchall()]
 
     def get_stats(self) -> Dict[str, Any]:

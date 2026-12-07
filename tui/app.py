@@ -80,6 +80,8 @@ TUI_THEME = Theme(
     panel="#1d1a2b",
 )
 
+ARCHIVE_PAGE_SIZE = 50
+
 MUTED = "#8b8b99"
 DIM = "#6f6f7d"
 
@@ -616,6 +618,10 @@ class MultiDlTui(App[None]):
         self._failed_widths: Optional[Dict[str, int]] = {"link": 36, "error": 52}
         self._archive_widths: Optional[Dict[str, int]] = {"file": 48, "engine": 10, "site": 12, "size": 9, "downloaded": 16}
         self._archive_signature: Optional[List[tuple]] = []
+        self._archive_query = ""
+        self._archive_limit = ARCHIVE_PAGE_SIZE
+        self._archive_has_more = False
+        self._archive_loading = False
         self._failed_signature: Optional[List[tuple]] = []
         self._watch: Optional[ClipboardWatcherController] = None
         self._watch_on = False
@@ -905,6 +911,12 @@ class MultiDlTui(App[None]):
             if (archive_table.size.width >= 40
                     and self._archive_column_widths(archive_table) != self._archive_widths):
                 await self._refresh_archive()
+            if (archive_table.row_count and self._archive_has_more
+                    and not self._archive_loading
+                    and archive_table.virtual_size.height > archive_table.size.height
+                    and archive_table.scroll_offset.y + archive_table.size.height
+                        >= archive_table.virtual_size.height - 2):
+                await self._load_more_archive()
         finally:
             self._tick_busy = False
 
@@ -1075,15 +1087,26 @@ class MultiDlTui(App[None]):
         table.add_column("Downloaded", width=widths["downloaded"], key="downloaded")
         return True
 
-    async def _refresh_archive(self, query: str = "") -> None:
+    async def _refresh_archive(self, query: Optional[str] = None,
+                               *, reset: bool = False) -> None:
         table = self.query_one("#archive-table", DataTable)
+        if query is not None and (reset or query != self._archive_query):
+            self._archive_query = query
+            self._archive_limit = ARCHIVE_PAGE_SIZE
+            self._archive_signature = None
+            reset = True
+        old_scroll = 0 if reset else int(table.scroll_offset.y)
         if self._fit_archive_columns(table):
             self._archive_signature = None
         widths = self._archive_widths or self._archive_column_widths(table)
-        if query:
-            entries = await run_blocking(self.archive.search, query)
+        limit = self._archive_limit
+        if self._archive_query:
+            rows = await run_blocking(self.archive.search, self._archive_query,
+                                      limit=limit + 1)
         else:
-            entries = await run_blocking(self.archive.list_recent, 100)
+            rows = await run_blocking(self.archive.list_recent, limit + 1)
+        self._archive_has_more = len(rows) > limit
+        entries = rows[:limit]
         signature = [(entry.url, entry.file_name, entry.file_size,
                       entry.source_site, str(entry.downloaded_at)) for entry in entries]
         if signature != self._archive_signature:
@@ -1102,7 +1125,19 @@ class MultiDlTui(App[None]):
                     size,
                     Text(when, justify="right"),
                 )
+            if old_scroll:
+                table.scroll_to(y=old_scroll, animate=False)
         self.query_one("#archive-empty", Static).display = not entries
+
+    async def _load_more_archive(self) -> None:
+        if self._archive_loading or not self._archive_has_more:
+            return
+        self._archive_loading = True
+        try:
+            self._archive_limit += ARCHIVE_PAGE_SIZE
+            await self._refresh_archive()
+        finally:
+            self._archive_loading = False
 
     # ------------------------------------------------------------- runner
 
@@ -1338,7 +1373,7 @@ class MultiDlTui(App[None]):
             asyncio.create_task(self._clear_failed())
         elif button == "btn-archive-refresh":
             asyncio.create_task(self._refresh_archive(
-                self.query_one("#archive-search", Input).value.strip()))
+                self.query_one("#archive-search", Input).value.strip(), reset=True))
         elif button == "btn-save":
             asyncio.create_task(self._save_settings())
         elif button == "btn-auth":
@@ -1348,7 +1383,7 @@ class MultiDlTui(App[None]):
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         if event.input.id == "archive-search":
-            asyncio.create_task(self._refresh_archive(event.value.strip()))
+            asyncio.create_task(self._refresh_archive(event.value.strip(), reset=True))
 
     def on_queue_table_priority_clicked(self, event: QueueTable.PriorityClicked) -> None:
         asyncio.create_task(self._move_priority(event.item_id, to_top=event.to_top))

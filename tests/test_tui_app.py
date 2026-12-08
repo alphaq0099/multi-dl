@@ -5,7 +5,9 @@ import sys
 from pathlib import Path
 
 import pytest
-from textual.widgets import Button, ContentSwitcher, DataTable, Input, OptionList, Static, Tabs
+from textual.widgets import (
+    Button, ContentSwitcher, DataTable, Input, OptionList, Static, Tab, Tabs,
+)
 from textual.coordinate import Coordinate
 from textual.css.query import NoMatches
 
@@ -60,6 +62,8 @@ async def test_tui_boots_and_switches_tabs(tmp_path):
         await pilot.pause()
         tabs = app.query_one(Tabs)
         assert tabs.active == "nav-add"
+        assert [tab.label.plain for tab in app.query(Tab)] == [
+            "Add Links", "Downloads", "Queue", "Failed", "Archived", "Settings"]
         app.action_activate("tab-queue")
         await pilot.pause()
         assert tabs.active == "nav-queue"

@@ -138,7 +138,7 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
 
 ### Wave 8 (2026-12-06): Textual TUI (real)
 - **`tui/app.py`** implements the tabbed terminal UI and `python multi-dl.py tui`:
-  Add Links · Queue · Downloads · Failed · Archive · Settings (logs in a Ctrl+L modal).
+  Add Links · Downloads · Queue · Failed · Archived · Settings (logs in a Ctrl+L modal).
 - **Add Links** validates/unwraps links with the shared guard and queues them only when
   the user presses **Add to Queue** (or **Enter** in the link box); **Jump Queue** adds at
   priority and starts the quiet background `QueueDispatcher` runner (with
@@ -180,7 +180,7 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   scrollbar; clicks on the left/right half of a Priority cell move the
   item to the top/bottom (`QueueManager.set_priority`, max+1 / min-1). There is no
   selected-item detail line and no Clear-finished button — completed items move to
-  Downloads/Archive automatically. New links auto-start: **Download**/Enter enqueue and
+  Downloads/Archived automatically. New links auto-start: **Download**/Enter enqueue and
   run, **Pause** stops claiming new items while active cards finish, and **Resume**
   continues (a queue persisted from a previous session does not auto-start). **Save For
   Later** appends validated links to `data/saves/<name>.txt` (append+dedupe, never
@@ -200,8 +200,8 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   the right (ellipsized). Cards get a 7% engine-coloured background tint; the
   percentage and file counter use the engine colour, resolving/waiting phases are
   amber, errors red, and the header colours FFmpeg/PO state. **Failed** retries;
-  **Archive** searches
-  SQLite; **Archive** puts the search box and Refresh on one top row (freeing the
+  **Archived** searches
+  SQLite; **Archived** puts the search box and Refresh on one top row (freeing the
   rest of the pane for the table), fits File/Engine/Site/Size/Downloaded to the
   pane with no horizontal scrollbar, right-aligns Size and the date, truncates
   long names with an ellipsis, shows an empty-state line, and reloads when the
@@ -240,7 +240,7 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   and points at Advanced → **Force re-download**, because skipped items never appear
   as download cards.
 - **Colour pass:** header/tab bar get a 3–4% purple wash, table headers are lavender,
-  Queue/Failed/Archive engine cells use the engine palette, and the status bar colours
+  Queue/Failed/Archived engine cells use the engine palette, and the status bar colours
   Running green / Paused-Stopping amber / failed red; the purple accent remains for
   navigation and actions.
 - **Download cards:** the inner `Bar` stretches to the whole metrics row (`width: 1fr`),
@@ -267,7 +267,7 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   the in-app Logs modal (Ctrl+L) while the TUI runs, so they no longer paint over the
   alternate screen; the streams are restored on exit.
 - Headless TUI tests cover boot/tabs, guard+queue, retry, real dispatcher batches,
-  Archive paging, Failed details/reasons, Engine settings, paste and stdout capture.
+  Archived paging, Failed details/reasons, Engine settings, paste and stdout capture.
 
 Verification: full suite **333 passed, 2 skipped**; ratchet OK.
 

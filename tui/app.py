@@ -2,7 +2,7 @@
 
 Design language: dark, low-contrast surfaces, one purple accent, floating labels,
 borderless tables, coloured key hints. Layout follows the project wireframes:
-Add Links · Queue · Downloads · Failed · Archive · Settings.
+Add Links · Downloads · Queue · Failed · Archived · Settings.
 """
 
 from __future__ import annotations
@@ -764,10 +764,10 @@ class MultiDlTui(App[None]):
 
     BINDINGS = [
         ("ctrl+1", "activate('tab-add')", "Add"),
-        ("ctrl+2", "activate('tab-queue')", "Queue"),
-        ("ctrl+3", "activate('tab-downloads')", "Downloads"),
+        ("ctrl+2", "activate('tab-downloads')", "Downloads"),
+        ("ctrl+3", "activate('tab-queue')", "Queue"),
         ("ctrl+4", "activate('tab-failed')", "Failed"),
-        ("ctrl+5", "activate('tab-archive')", "Archive"),
+        ("ctrl+5", "activate('tab-archive')", "Archived"),
         ("ctrl+6", "activate('tab-settings')", "Settings"),
         ("a", "focus_input", "Add link"),
         ("s", "stop_batch", "Stop"),
@@ -885,10 +885,10 @@ class MultiDlTui(App[None]):
             with Horizontal(id="tabbar"):
                 yield Tabs(
                     Tab("Add Links", id="nav-add"),
-                    Tab("Queue", id="nav-queue"),
                     Tab("Downloads", id="nav-downloads"),
+                    Tab("Queue", id="nav-queue"),
                     Tab("Failed", id="nav-failed"),
-                    Tab("Archive", id="nav-archive"),
+                    Tab("Archived", id="nav-archive"),
                     Tab("Settings", id="nav-settings"),
                     active="nav-add",
                     id="tabs",
@@ -897,10 +897,10 @@ class MultiDlTui(App[None]):
             with ContentSwitcher(initial="tab-add", id="content"):
                 with Vertical(id="tab-add", classes="tab-pane"):
                     yield from self._compose_add()
-                with Vertical(id="tab-queue", classes="tab-pane"):
-                    yield from self._compose_queue()
                 with Vertical(id="tab-downloads", classes="tab-pane"):
                     yield from self._compose_downloads()
+                with Vertical(id="tab-queue", classes="tab-pane"):
+                    yield from self._compose_queue()
                 with Vertical(id="tab-failed", classes="tab-pane"):
                     yield from self._compose_failed()
                 with Vertical(id="tab-archive", classes="tab-pane"):

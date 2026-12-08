@@ -94,6 +94,7 @@ class ConfigManager:
             "organize_by_backend": True,
             "organize_by_site": True,
             "auto_detect_backend": True,
+            "default_interface": "cli",
             "retry_failed_attempts": 3,
             "notifications": True,
             "play_sound": True,
@@ -449,6 +450,8 @@ class ConfigManager:
         "organize-by-site": "general.organize_by_site",
         "auto_detect_backend": "general.auto_detect_backend",
         "auto-detect-backend": "general.auto_detect_backend",
+        "default_interface": "general.default_interface",
+        "default-interface": "general.default_interface",
         **{name: f"engine_limits.{name}" for name in settings.ENGINE_LIMITS},
         **{alias: f"engine_limits.{canonical}" for alias, canonical in settings.ENGINE_ALIASES.items()},
         "archive_enabled": "archive.enabled",
@@ -631,6 +634,12 @@ class ConfigManager:
         return p.resolve()
 
     @property
+    def default_interface(self) -> str:
+        """Return the no-argument interface: ``cli`` or ``tui``."""
+        value = str(self.get("general", "default_interface", "cli")).strip().lower()
+        return value if value in ("cli", "tui") else "cli"
+
+    @property
     def archive_db_path(self) -> Path:
         """Get the SQLite archive database path as a resolved Path."""
         raw_path = self.get("archive", "db_path", "data/archive.db")
@@ -750,6 +759,8 @@ class ConfigManager:
                     raise ConfigError(f'{path} must be a list')
                 if isinstance(default, str) and path != 'telegram_dl.api_id' and value is not None and not isinstance(value, str):
                     raise ConfigError(f'{path} must be text')
+                if path == 'general.default_interface' and value not in ('cli', 'tui'):
+                    raise ConfigError("general.default_interface must be 'cli' or 'tui'")
                 if key in ('download_dir', 'db_path') and (not isinstance(value, str) or not value.strip()):
                     raise ConfigError(f'{path} must be a nonempty path')
                 if isinstance(value, float) and not math.isfinite(value):

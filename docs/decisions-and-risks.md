@@ -156,6 +156,11 @@ Verification: full suite **329 passed, 2 skipped**; ratchet OK.
   sharing one Telethon client/session and archive DB, producing `database is locked`,
   a `NoneType.is_user_authorized` close race and truncated Telegram streams. One runner
   now owns the batch; retries reuse it.
+- **Default interface:** `general.default_interface` (`cli` or `tui`, default `cli`)
+  decides what a bare `multi-dl` / `python multi-dl.py` launches. Set it with
+  `multi-dl default tui` or `multi-dl default cli`; `multi-dl default` shows the
+  current value. The setting is schema-validated (only `cli`/`tui`) and also editable
+  via `config set default_interface tui`.
 - **Live queue additions:** the dispatcher used `asyncio.wait(..., timeout=None)` while
   tasks were active, so links added mid-batch (Yandex Disk next to a running Mega
   folder, an X gallery) sat queued until that download finished. The wait now times

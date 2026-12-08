@@ -427,3 +427,15 @@ def test_engine_limit_preserves_custom_spelling_lookup(tmp_path):
     assert cm.get_engine_limit("my-engine") == 7
     assert cm.get_engine_limit("my_engine") == 7
     assert cm.get_engine_limit("unknown-engine") == 999
+
+
+def test_default_interface_setting_and_validation(tmp_path):
+    cm = ConfigManager(config_path=tmp_path / "config.json")
+    assert cm.default_interface == "cli"
+    assert cm.set_path("default_interface", "tui") == "general.default_interface"
+    assert cm.default_interface == "tui"
+    assert ConfigManager(config_path=tmp_path / "config.json").default_interface == "tui"
+
+    with pytest.raises(ConfigError):
+        cm.set_path("default_interface", "gui")
+    assert cm.default_interface == "tui"

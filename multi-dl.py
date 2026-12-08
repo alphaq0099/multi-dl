@@ -801,6 +801,7 @@ def handle_config_command(config: ConfigManager, args_list: List[str]) -> None:
         print(f"    • Global Rate Limit {Style.dim('(rate_limit)')}:        {Style.white(str(config.get('network', 'rate_limit') or 'Unlimited'))}")
         print(f"    • Socket Timeout    {Style.dim('(timeout)')}:           {Style.white(str(config.get('network', 'timeout', 30)))}s")
         print(f"    • Notifications     {Style.dim('(notifications)')}:     {Style.green('Enabled') if config.notifications_enabled else Style.red('Disabled')}")
+        print(f"    • Default Interface {Style.dim('(default_interface)')}: {Style.cyan(config.default_interface)}")
         print(f"    • Auto-Organization: By Backend={config.get('general', 'organize_by_backend', True)}, By Site={config.get('general', 'organize_by_site', True)}")
 
         print(f"\n  {Style.bold('⚡ Engine Concurrency Limits:')}")
@@ -825,6 +826,7 @@ def handle_config_command(config: ConfigManager, args_list: List[str]) -> None:
 
         print(f"  {Style.dim('💡 Usage Examples:')}")
         print(f"    • config set max_per_domain 3          (or domain_limits.max_per_domain)")
+        print("    • config set default_interface tui     (bare multi-dl: cli or tui)")
         print(f"    • config set yt-dlp 3                  (or engine_limits.yt-dlp)")
         print(f"    • config set proxy http://127.0.0.1:7890")
         print(f"    • config show telegram-dl              (safe masked view)")
@@ -1275,15 +1277,75 @@ def launch_tui(demo: bool = False) -> None:
     run_tui(demo=demo)
 
 
+INTERFACE_ALIASES = {
+    "cli": "cli",
+    "shell": "cli",
+    "interactive": "cli",
+    "tui": "tui",
+    "terminal": "tui",
+    "textual": "tui",
+}
+
+
+def _interface_label(mode: str) -> str:
+    return "Terminal UI (tui)" if mode == "tui" else "Interactive CLI (cli)"
+
+
+def handle_default_command(config: ConfigManager, args_list: List[str]) -> None:
+    """Show or set the interface launched by a no-argument ``multi-dl`` run."""
+    current = config.default_interface
+    if not args_list or args_list[0].lower() in ("show", "get", "--show", "-s"):
+        print(f"\n{Style.tag('🖥️', 'DEFAULT', Style.CYAN)} {Style.bold(_interface_label(current))}")
+        print(f"  Change with: {Style.white('multi-dl default cli')} "
+              f"or {Style.white('multi-dl default tui')}\n")
+        return
+    if args_list[0].lower() in ("-h", "--help", "help"):
+        print("\nUsage: multi-dl default [cli|tui]")
+        print("  cli  Interactive CLI (current legacy default)")
+        print("  tui  Textual Terminal UI")
+        print("  (no value)  Show the current choice\n")
+        return
+    requested = args_list[0].lower()
+    mode = INTERFACE_ALIASES.get(requested)
+    if mode is None:
+        print(f"{Style.tag('⚠️', 'DEFAULT', Style.YELLOW)} Unknown interface "
+              f"'{args_list[0]}'. Use: cli or tui.")
+        return
+    if mode == current:
+        print(f"{Style.tag('ℹ️', 'DEFAULT', Style.DIM)} Already using {_interface_label(mode)}.")
+        return
+    try:
+        config.set_path("default_interface", mode)
+    except ConfigError as exc:
+        print(f"{Style.tag('❌', 'DEFAULT', Style.RED)} {exc}")
+        return
+    print(f"{Style.tag('✅', 'DEFAULT', Style.GREEN)} Running `multi-dl` will now launch "
+          f"{Style.bold(_interface_label(mode))}.")
+
+
 def main():
     from dotenv import load_dotenv
     load_dotenv(PROJECT_ROOT / ".env")
 
     raw_args = sys.argv[1:]
 
-    # Interactive mode: running without arguments or with -i / --interactive / interactive
-    if not raw_args or raw_args[0] in ("-i", "--interactive", "interactive"):
+    # No arguments: launch the interface chosen with `multi-dl default ...`.
+    if not raw_args:
+        config = ConfigManager()
+        if config.default_interface == "tui":
+            launch_tui()
+        else:
+            asyncio.run(interactive_mode())
+        return
+
+    # Interactive mode: -i / --interactive / interactive
+    if raw_args[0] in ("-i", "--interactive", "interactive"):
         asyncio.run(interactive_mode())
+        return
+
+    # Default no-argument interface: multi-dl default [cli|tui]
+    if raw_args[0] in ("default", "default-mode", "interface"):
+        handle_default_command(ConfigManager(), raw_args[1:])
         return
 
     # Fast-path for Update command / flag: multi-dl -U / multi-dl --update / multi-dl update [engine]
@@ -1356,7 +1418,7 @@ def main():
         return
 
     # Subcommands list
-    subcommands = {"archive", "route", "queue", "config", "update", "auth", "login", "download", "interactive", "watch", "retry", "proxy", "gui", "ui", "tui", "terminal"}
+    subcommands = {"archive", "route", "queue", "config", "update", "auth", "login", "download", "interactive", "watch", "retry", "proxy", "gui", "ui", "tui", "terminal", "default", "default-mode", "interface"}
 
     # Direct URL or batch execution mode: e.g. python multi-dl.py urls.txt / python multi-dl.py https://... [-c 3]
     if raw_args and raw_args[0] not in subcommands and not raw_args[0].startswith("-h") and not raw_args[0] == "--help":
@@ -1499,6 +1561,12 @@ def main():
     terminal_parser = subparsers.add_parser("terminal", help="Alias for 'tui'")
     terminal_parser.add_argument("--demo", action="store_true",
                                  help="Show fake download cards only (no network)")
+
+    # 'default' command: choose what a no-argument run launches
+    default_parser = subparsers.add_parser(
+        "default", help="Show or set the no-argument interface (cli or tui)")
+    default_parser.add_argument("mode", nargs="?", choices=("cli", "tui"),
+                                help="Interface to launch when multi-dl runs with no arguments")
 
     # 'auth' / 'login' command
     auth_parser = subparsers.add_parser("auth", help="Configure engine authentication (telegram, terabox, gallery-dl, all)")

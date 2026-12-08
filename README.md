@@ -118,6 +118,8 @@ python multi-dl.py "URL_1" "URL_2" "URL_3" -c 4
 
 > **Windows PowerShell Shortcut:** You can run `.\multi-dl "<URL>"` directly without typing `python multi-dl.py`.
 
+> **Choose what a bare `multi-dl` launches:** `python multi-dl.py default tui` opens the Terminal UI, `python multi-dl.py default cli` opens the interactive CLI, and `python multi-dl.py default` shows the current choice. This is saved as `general.default_interface` in `config.json`.
+
 ---
 
 ### 2. Desktop GUI Application

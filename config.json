@@ -6,6 +6,7 @@
         "organize_by_backend": true,
         "organize_by_site": true,
         "auto_detect_backend": true,
+        "default_interface": "cli",
         "retry_failed_attempts": 3,
         "notifications": false,
         "play_sound": false,

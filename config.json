@@ -1,7 +1,7 @@
 {
-    "version": "4.7.0",
+    "version": "4.8.0",
     "general": {
-        "download_dir": "downloads",
+        "download_dir": "C:\\Users\\LENOVO\\MULTI_DOWNLOADER\\downloads",
         "concurrent_downloads": 3,
         "organize_by_backend": true,
         "organize_by_site": true,
@@ -9,7 +9,8 @@
         "retry_failed_attempts": 3,
         "notifications": false,
         "play_sound": false,
-        "min_free_space_mb": 500
+        "min_free_space_mb": 500,
+        "notification_timeout": 2
     },
     "archive": {
         "enabled": true,
@@ -99,7 +100,7 @@
         "telegram-dl": 1,
         "gallery-dl": 4,
         "terabox-dl": 2,
-        "cyberdrop-dl": 2,
+        "cyberdrop-dl": 3,
         "anypic-dl": 2
     },
     "domain_limits": {

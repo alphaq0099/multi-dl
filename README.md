@@ -154,6 +154,17 @@ python multi-dl.py tui
 
 Active downloads are shown as cards (engine, site, title, progress, speed, ETA, size); Downloads/Queue/Failed/Archived are tables with a selected-item detail line. The status bar (active/queued/failed/speed/state) and the Watch toggle are visible on every tab.
 
+#### Screenshots
+
+| | |
+| :--- | :--- |
+| **Add Links** | **Downloads** |
+| ![Add Links tab with link detection, Filter and Save For Later](assets/tui-add-links.png) | ![Downloads tab with live progress cards](assets/tui-downloads.png) |
+| **Queue** | **Failed** |
+| ![Queue table with engine colours and priority arrows](assets/tui-queue.png) | ![Failed table with reasons and retry actions](assets/tui-failed.png) |
+| **Archived** | **Settings** |
+| ![Archived table with paging and search](assets/tui-archived.png) | ![Settings with sticky footer and engine controls](assets/tui-settings.png) |
+
 ### 4. Interactive Shell (`multi-dl`)
 Start an interactive command center by running MULTI_DOWNLOADER with no URL arguments:
 ```powershell

@@ -87,7 +87,7 @@ class ConfigManager:
     DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config.json"
 
     DEFAULT_SCHEMA: Dict[str, Any] = {
-        "version": "4.7.0",
+        "version": "4.8.0",
         "general": {
             "download_dir": "downloads",
             "concurrent_downloads": 3,

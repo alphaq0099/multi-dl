@@ -1,5 +1,5 @@
 """
-MULTI_DOWNLOADER — Modern Desktop GUI Application (v4.7.0)
+MULTI_DOWNLOADER — Modern Desktop GUI Application (v4.8.0)
 Universal modular downloader combining yt-dlp, gallery-dl, terabox-dl, telegram-dl,
 and cyberdrop-dl with unified dark-mode UI, active download cards, queue manager,
 archive deduplication browser, live clipboard auto-watcher, and visual settings.
@@ -174,7 +174,7 @@ async def main(page: ft.Page):
     Style.set_interactive(False)
 
     # --- Page & Window Configuration ---
-    page.title = "MULTI_DOWNLOADER — Universal Media & File Downloader (v4.7.0)"
+    page.title = "MULTI_DOWNLOADER — Universal Media & File Downloader (v4.8.0)"
     page.theme_mode = ft.ThemeMode.DARK
     page.bgcolor = BG_COLOR
     page.padding = 0
@@ -279,7 +279,7 @@ async def main(page: ft.Page):
             ft.Icon(ft.Icons.CLOUD_DOWNLOAD_ROUNDED, color=ACCENT_CYAN, size=28),
             ft.Text("MULTI_DOWNLOADER", size=20, weight=ft.FontWeight.BOLD, color=ft.Colors.WHITE),
             ft.Container(
-                content=ft.Text("v4.7.0", size=11, color=ACCENT_CYAN, weight=ft.FontWeight.W_600),
+                content=ft.Text("v4.8.0", size=11, color=ACCENT_CYAN, weight=ft.FontWeight.W_600),
                 bgcolor="#00E5FF1A",
                 border=ft.Border.all(1, "#00E5FF4D"),
                 border_radius=6,

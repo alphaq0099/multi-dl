@@ -1,7 +1,7 @@
 {
     "version": "4.8.0",
     "general": {
-        "download_dir": "C:\\Users\\LENOVO\\MULTI_DOWNLOADER\\downloads",
+        "download_dir": "downloads",
         "concurrent_downloads": 3,
         "organize_by_backend": true,
         "organize_by_site": true,

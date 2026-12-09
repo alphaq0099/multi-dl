@@ -316,10 +316,16 @@ class AnyPicBackend(BaseBackend):
             file_name = f"{directory.name} ({len(downloaded_files)} files)"
             file_path = str(directory.resolve())
         else:
+            # All-skipped page: prefer a real skipped file so archive
+            # verification catches a later deletion; fall back to the folder.
+            existing_skipped = [Path(f) for f in skipped_files if Path(f).is_file()]
+            file_path = (str(existing_skipped[0].resolve()) if existing_skipped
+                         else str(directory.resolve()))
             file_name = directory.name
-            file_path = str(directory.resolve())
 
         total_size = sum(int(r.bytes or 0) for r in downloaded)
+        if not total_size and skipped:
+            total_size = sum(int(r.bytes or 0) for r in skipped)
         if not total_size and downloaded_files:
             total_size = sum(
                 p.stat().st_size for p in (Path(f) for f in downloaded_files) if p.exists()
@@ -354,5 +360,6 @@ class AnyPicBackend(BaseBackend):
                 "file_count": len(downloaded_files),
                 "skipped_count": len(skipped),
                 "container": len(downloaded_files) > 1,
+                "record_skipped": all_skipped,
             },
         )

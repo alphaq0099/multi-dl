@@ -35,6 +35,8 @@
 
 > **Routing note:** a bare homepage (`https://site/`) is not treated as an image page. It goes to yt-dlp’s generic extractor by default; set `"claim_homepages": true` in `configs/anypic-dl.json` if you want anypic to scrape homepages. Direct image links consistently go to anypic-dl, including when gallery-dl only matches its `DirectlinkExtractor`.
 
+> **Archive note:** a multi-image anypic page is one container row named `<slug> (N files)`; an already-complete page is recorded too, so re-adding it skips instead of re-probing every image.
+
 > **AnyPic browser fallback:** Playwright is included in `requirements.txt`. On Windows it drives the installed **Edge** (`browser_channel: auto`), so no Chromium download is needed; it falls back to Chrome, then bundled Chromium. On systems without either, run `playwright install chromium` or set `browser_enabled: false`. The settings live in `configs/anypic-dl.json` (`browser_engine`, `browser_channel`).
 
 ---

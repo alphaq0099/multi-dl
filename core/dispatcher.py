@@ -225,6 +225,17 @@ class QueueDispatcher:
 
             all_skipped = bool((entry.metadata or {}).get("all_skipped", False))
             if all_skipped:
+                # Some engines (anypic) mark an already-complete page as skipped,
+                # but the page still needs an archive row or the next add will
+                # reprocess it forever. Only engines that opt in get one.
+                if (entry.metadata or {}).get("record_skipped") and archive_enabled and not opts.get("no_archive"):
+                    try:
+                        if not entry.file_hash:
+                            entry.file_hash = await run_blocking(
+                                ArchiveManager.calculate_file_hash, Path(entry.file_path))
+                        await run_blocking(self.archive.add_entry, entry, upsert=True)
+                    except Exception as exc:
+                        logger.warning("Could not record skipped item %s: %s", item.url, exc)
                 await run_blocking(self.queue_manager.mark_status, item.id, TaskStatus.SKIPPED)
                 multi_bar.finish_slot(slot_id, clean_display_path, status_type="skipped")
                 return True, True, 0, None, clean_display_path

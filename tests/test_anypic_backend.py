@@ -131,7 +131,24 @@ def test_entry_mapping_all_skipped(tmp_path):
     backend = make_backend(tmp_path)
     entry = backend._entry_from_result(make_task(tmp_path), page_result(downloaded=0, skipped=2))
     assert entry.metadata["all_skipped"] is True
+    assert entry.metadata["record_skipped"] is True
     assert entry.file_size == 0
+
+
+def test_entry_mapping_all_skipped_uses_real_file_for_verification(tmp_path):
+    from anypic.models import DownloadResult
+
+    existing = tmp_path / "existing.jpg"
+    existing.write_bytes(b"x" * 42)
+    result = page_result(downloaded=0, skipped=2)
+    result.results.append(DownloadResult(
+        url="https://cdn.example/existing.jpg", status="skipped-url",
+        file=str(existing), bytes=42,
+    ))
+    entry = make_backend(tmp_path)._entry_from_result(make_task(tmp_path), result)
+    assert entry.metadata["record_skipped"] is True
+    assert Path(entry.file_path) == existing
+    assert entry.file_size == 42
 
 
 def test_entry_mapping_nothing_found_raises(tmp_path):

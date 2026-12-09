@@ -668,3 +668,44 @@ def test_gallery_dl_does_not_claim_direct_images(monkeypatch):
     monkeypatch.setattr(gdl_ext, "find", lambda url: DirectlinkExtractor())
     backend = GalleryDlBackend({"config_file": "nonexistent.json"})
     assert backend.can_handle("https://cdn.examplexyz.test/img/pic.jpg") is False
+
+
+@pytest.mark.asyncio
+async def test_all_skipped_page_is_recorded_in_archive(tmp_path):
+    queue = QueueManager(tmp_path / "queue.json")
+    item = queue.add("https://page.example/gallery", backend="anypic-dl")
+    archive = ArchiveManager(tmp_path / "archive.db")
+    sample = tmp_path / "sample.jpg"
+    sample.write_bytes(b"x" * 10)
+
+    config = MagicMock()
+    config.download_dir = tmp_path / "downloads"
+    config.archive_db_path = tmp_path / "archive.db"
+    config.archive_enabled = True
+    config.get_engine_limit.return_value = 1
+    config.get_max_per_domain.return_value = 999
+    config.get.side_effect = lambda section, key, default=None: {
+        ("archive", "enabled"): True,
+        ("archive", "dedup_by_url"): True,
+        ("general", "organize_by_backend"): False,
+        ("general", "organize_by_site"): False,
+    }.get((section, key), default)
+
+    class Backend:
+        name = "anypic-dl"
+
+        async def download(self, task, progress_callback=None):
+            return ArchiveEntry(
+                url=task.url, file_path=str(sample), file_name="sample.jpg",
+                backend=self.name, file_size=10,
+                metadata={"all_skipped": True, "record_skipped": True},
+            )
+
+    router = MagicMock()
+    router.route.return_value = Backend()
+    dispatcher = QueueDispatcher(config, queue, archive, router)
+    report = await dispatcher.run(concurrency=1, quiet=True)
+
+    assert report.skipped_count == 1
+    assert queue.get_item(item.id).status == TaskStatus.SKIPPED
+    assert archive.get_by_url(item.url, "anypic-dl") is not None

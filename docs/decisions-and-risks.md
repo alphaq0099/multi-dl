@@ -80,13 +80,16 @@ plus three narrow follow-ups from the verification pass.
   playwright install chromium” message. AnyPic’s state DB uses WAL + 15 s busy timeout,
   drops a cached image row when its file disappeared (`verify_file_exists`), and
   survives two concurrent engine slots. Multi-file pages get a readable
-  `"<slug> (N files)"` archive name plus `container`/`file_count` metadata. The
-  vendored tree now records its origin/patches in `anypic/VENDORED.md` and carries
+  `"<slug> (N files)"` archive name plus `container`/`file_count` metadata; one
+  container row per page is the chosen model (per-file rows would flood the
+  archive). Pages whose images were all already saved are also recorded
+  (`record_skipped`, pointing at an existing file for verification), so a later
+  add skips immediately instead of reprocessing the page. The vendored tree now records its origin/patches in `anypic/VENDORED.md` and carries
   the upstream MIT notice in `anypic/LICENSE`. Routing: bare homepages go to
   yt-dlp unless `anypic_dl.claim_homepages` is true; `GalleryDlBackend` no longer
   claims gallery-dl's bare `DirectlinkExtractor`, so direct image links reach
-  anypic consistently. Tests cover homepage routing, `claim_homepages`, and
-  Directlink ownership. Deferred:
+  anypic consistently. Tests cover homepage routing, `claim_homepages`,
+  Directlink ownership, all-skipped recording, and multi-file entries. Deferred:
   Moli/Scrapling/Camoufox adapters, homepage/video routing heuristics, and per-file
   archive rows.
 - **GUI handler I/O.** Add/remove/retry/clear/start handlers and the busy-branch enqueue

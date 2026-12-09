@@ -682,7 +682,7 @@ async def test_archive_loads_50_then_more_incrementally(tmp_path):
     async with app.run_test(size=(120, 30)) as pilot:
         await pilot.pause()
         app.action_activate("tab-archive")
-        await asyncio.sleep(0.7)
+        await app._refresh_archive()
         await pilot.pause()
         table = app.query_one("#archive-table", DataTable)
         assert app._archive_limit == 50
@@ -1134,3 +1134,28 @@ async def test_notification_duration_setting_controls_toast_timeout(tmp_path):
         await pilot.pause()
         note = next(iter(app._notifications))
         assert note.timeout == 2.0
+
+
+@pytest.mark.asyncio
+async def test_download_card_footer_left_aligns_count_file_and_status(tmp_path):
+    app, _queue = make_app(tmp_path)
+    async with app.run_test(size=(120, 30)) as pilot:
+        await pilot.pause()
+        app.action_activate("tab-downloads")
+        await pilot.pause()
+        sid = app.tracker.assign_slot("left", "gallery-dl", "https://x.com/i/status/1")
+        app.tracker.update_slot(
+            sid, percent=0.0, file_name="photo.jpg",
+            status_message="Fetching metadata", file_index=2, total_files=9,
+            phase="resolving",
+        )
+        await app._refresh_downloads()
+        await pilot.pause()
+        card = app.query_one(".download-card")
+        count = card.query_one(".dl-count", Static)
+        file_widget = card.query_one(".dl-file", Static)
+        status = card.query_one(".dl-status", Static)
+        assert count.region.x <= file_widget.region.x <= status.region.x
+        assert count.region.right <= file_widget.region.x
+        assert status.region.x - count.region.x < 40
+        assert "Fetching metadata" in str(status.content)

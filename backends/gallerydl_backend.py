@@ -263,7 +263,9 @@ class _GalleryDlBatchTracker:
 
     def start(self, path: str) -> None:
         """Called when download starts for a specific file."""
-        p = Path(path)
+        # gallery-dl paths use the host separator; accept both so a Windows
+        # path rendered on POSIX (and vice versa) still resolves the basename.
+        p = Path(str(path).replace("\\", "/"))
         self.current_filename = p.name
         self.current_downloaded = 0
         self.current_total = None

@@ -292,7 +292,7 @@ def test_download_raises_wrapped_failure(tmp_path):
             asyncio.run(backend.download(make_task(tmp_path)))
 
 
-def test_quiet_console_is_engine_default():
-    """The vendored engine must render into the quiet sink, never the terminal."""
+def test_backend_does_not_replace_the_global_console():
+    """Embedded runs use cfg.quiet; they must not mutate anypic.report."""
     from anypic import report
-    assert report.console is report.quiet_console
+    assert report.console is not report.quiet_console

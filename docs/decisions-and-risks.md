@@ -93,7 +93,10 @@ plus three narrow follow-ups from the verification pass.
   now reuses the ranged GET's headers instead of a second HEAD request (roughly
   halving probe requests); embedded runs set `quiet` to skip Rich progress,
   HTML parsing is capped by `max_html_bytes`, and failed downloads delete their
-  `.part` file. Deferred:
+  `.part` file. Embedded runs gate pipeline prints on `quiet` instead of
+  replacing the global anypic console; no-image failures now include the tier
+  and last notes. Telegram bot/VPS work is recorded in `ROADMAP.md` for later.
+  Deferred:
   Moli/Scrapling/Camoufox adapters, homepage/video routing heuristics, and per-file
   archive rows.
 - **GUI handler I/O.** Add/remove/retry/clear/start handlers and the busy-branch enqueue

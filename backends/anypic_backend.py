@@ -27,9 +27,6 @@ from core.workers import run_blocking
 # The vendored engine renders its own rich output; MULTI_DOWNLOADER's canvas
 # owns the terminal, so point the engine's console at its quiet sink once.
 # pipeline/gdl_bridge read report.console at call time, making this race-free.
-from anypic import report as _anypic_report
-_anypic_report.console = _anypic_report.quiet_console
-
 from anypic.config import load_config as _anypic_load_config
 from anypic.downloader import Downloader, StateStore, _page_slug
 from anypic.httpclient import Fetcher
@@ -290,8 +287,9 @@ class AnyPicBackend(BaseBackend):
         all_skipped = not downloaded and bool(skipped)
 
         if not downloaded and not skipped:
-            notes = "; ".join(result.notes[-3:]) if result.notes else "no images found"
-            raise DownloadFailedError(f"anypic-dl found no images for {task.url} ({notes})")
+            notes = "; ".join(result.notes[-4:]) if result.notes else "no images found"
+            raise DownloadFailedError(
+                f"anypic-dl [{result.tier or 'unknown'}]: {notes}")
 
         downloaded_files = [r.file for r in downloaded if r.file]
         skipped_files: List[str] = []

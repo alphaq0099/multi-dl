@@ -2,5 +2,5 @@
   "any_annotations": 125,
   "direct_status_writes_outside_owner": 0,
   "except_exception_pass": 57,
-  "ruff_violations": 41
+  "ruff_violations": 35
 }

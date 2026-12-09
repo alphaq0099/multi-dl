@@ -28,6 +28,13 @@ from .rules import DIRECT_IMAGE_RE, canonical_key, is_junk
 log = logging.getLogger("anypic.pipeline")
 
 
+def _emit(cfg: Config, *args, **kwargs) -> None:
+    """Console output for standalone runs; embedded/quiet runs stay silent."""
+    if cfg.get("quiet"):
+        return
+    _report.console.print(*args, **kwargs)
+
+
 def is_direct_image(url: str, fetcher: Fetcher) -> bool:
     """True when the URL itself is an image file, not a page.
 
@@ -182,7 +189,7 @@ def process_url(
         direct = DIRECT_IMAGE_RE.search(url.split("?")[0]) is not None
 
     if direct and not (use_gallery_dl and cfg.gallery_dl.get("handle_direct", False)):
-        _report.console.print(f"[cyan]→[/] {url} [dim](direct image)[/]")
+        _emit(cfg, f"[cyan]→[/] {url} [dim](direct image)[/]")
         cands = [ImageCandidate(url=url, source="direct", score=100, page_url=url)]
         return _process_candidates(url, "direct", cands, cfg, resolver, downloader)
 
@@ -192,7 +199,7 @@ def process_url(
         result.notes.append(msg)
         if handled:
             result.tier = "gallery-dl"
-            _report.console.print(f"[cyan]→[/] {url} [green]gallery-dl[/] — {msg}")
+            _emit(cfg, f"[cyan]→[/] {url} [green]gallery-dl[/] — {msg}")
             return result
         log.info("gallery-dl passed on %s (%s)", url, msg)
 
@@ -200,7 +207,7 @@ def process_url(
     candidates: list[ImageCandidate] = []
     static_ok = False
     if not force_browser:
-        _report.console.print(f"[cyan]→[/] {url}")
+        _emit(cfg, f"[cyan]→[/] {url}")
         try:
             resp = fetcher.get(url)
             if resp.status_code < 400 and "html" in (resp.headers.get("Content-Type") or "html").lower():
@@ -240,11 +247,11 @@ def process_url(
     ):
         reason = "forced" if force_browser else (
             "static engine found nothing usable" if static_ok else "static fetch blocked/failed")
-        _report.console.print(f"[yellow]  ↳ browser fallback[/] ({reason})")
+        _emit(cfg, f"[yellow]  ↳ browser fallback[/] ({reason})")
         bcands, err = renderer.render_page(url, cfg)
         if err:
             result.notes.append(f"browser: {err}")
-            _report.console.print(f"[red]  ↳ browser failed:[/] {err}")
+            _emit(cfg, f"[red]  ↳ browser failed:[/] {err}")
         bcands = _clean_candidates(bcands, cfg)
         if bcands:
             browser_result = _process_candidates(url, "browser", bcands, cfg, resolver, downloader,

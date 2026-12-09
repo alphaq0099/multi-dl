@@ -7,6 +7,8 @@
 
 ---
 
+> Roadmap and deferred work: [ROADMAP.md](ROADMAP.md).
+
 ## ✨ Features at a Glance
 
 * **6 Powerful Engines in One**: Video streams, audio tracks, image galleries, cloud archives, Telegram chats, and web pages are all handled from a single interface.

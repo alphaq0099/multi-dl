@@ -160,3 +160,16 @@ def test_process_url_quiet_mode_skips_rich_progress(tmp_path):
         use_gallery_dl=False, allow_browser=False)
     assert result.tier == "static"
     assert result.downloaded
+
+
+def test_quiet_mode_has_no_console_output(tmp_path, capsys):
+    cfg = _make_cfg(tmp_path, quiet=True)
+    fetcher = StubFetcher(HTML, _make_jpeg())
+    downloader = StubDownloader()
+    from anypic.resolver import Resolver
+    resolver = Resolver(cfg, fetcher)
+    process_url(
+        "https://www.examplehost.test/gallery/becky-page.shtml",
+        cfg, fetcher, downloader, resolver,
+        use_gallery_dl=False, allow_browser=False)
+    assert capsys.readouterr().out == ""

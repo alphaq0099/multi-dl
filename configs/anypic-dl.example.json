@@ -18,5 +18,13 @@
   "// Playwright browser fallback for JS-only / lazy-load pages (requires: pip install playwright && playwright install chromium)": "",
   "browser_enabled": true,
   "// Route unknown pages (no gallery-dl/yt-dlp extractor, not in the domain map) to anypic-dl instead of yt-dlp's generic fallback": "",
-  "handle_unknown_pages": true
+  "handle_unknown_pages": true,
+  "// Dedup skips an image only while its file still exists": "",
+  "verify_file_exists": true,
+  "// Browser tier: engine auto|playwright|none, channel auto|msedge|chrome|chromium": "",
+  "browser_engine": "auto",
+  "browser_channel": "auto",
+  "// Playwright scroll timing for lazy-loaded pages (steps / milliseconds)": "",
+  "browser_scroll_steps": 12,
+  "browser_scroll_wait": 350
 }

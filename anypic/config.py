@@ -40,16 +40,19 @@ DEFAULTS: dict[str, Any] = {
     "gallery_dl": {
         "enabled": True,
         "handle_direct": False,  # direct image URLs go to the generic engine
-        "executable": r"C:\Users\LENOVO\AppData\Local\Programs\Python\Python313\Scripts\gallery-dl.exe",
-        "config": r"C:\Users\LENOVO\Gallery-dl\config.json",
+        "executable": "gallery-dl",
+        "config": None,
         "timeout": 3600,
     },
     "browser": {
         "enabled": True,
+        "engine": "auto",        # auto | playwright | none (moli reserved)
+        "channel": "auto",       # auto | msedge | chrome | chromium
         "timeout": 45_000,      # Playwright milliseconds
         "scroll_steps": 12,
         "scroll_wait": 350,     # ms between scroll steps
     },
+    "verify_file_exists": True,
 }
 
 
@@ -106,18 +109,26 @@ def _deep_merge(base: dict, override: dict) -> dict:
     return out
 
 
-def load_config(project_root: Path | None = None, overrides: dict[str, Any] | None = None) -> Config:
-    """Load config.json (creating it with defaults if missing) and apply overrides."""
+def load_config(project_root: Path | None = None, overrides: dict[str, Any] | None = None,
+                *, config_path: Path | str | None = None, read_config: bool = True,
+                write_defaults: bool = True) -> Config:
+    """Load config.json (creating it with defaults if missing) and apply overrides.
+
+    ``read_config=False`` is for embedders: merge DEFAULTS + overrides without
+    touching the host application's ``config.json``. ``config_path`` lets a
+    caller point at a dedicated file (e.g. ``configs/anypic-dl.json``).
+    """
     root = project_root or PROJECT_ROOT
-    cfg_path = root / "config.json"
+    cfg_path = Path(config_path) if config_path is not None else root / "config.json"
 
     user_data: dict[str, Any] = {}
-    if cfg_path.exists():
+    if read_config and cfg_path.exists():
         try:
             user_data = json.loads(cfg_path.read_text(encoding="utf-8"))
         except (json.JSONDecodeError, OSError) as e:
             log.warning("Could not read %s (%s); using defaults", cfg_path, e)
-    else:
+    elif read_config and write_defaults:
+        cfg_path.parent.mkdir(parents=True, exist_ok=True)
         cfg_path.write_text(json.dumps(DEFAULTS, indent=2) + "\n", encoding="utf-8")
         log.info("Created default config at %s", cfg_path)
 

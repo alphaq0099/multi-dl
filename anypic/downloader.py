@@ -40,6 +40,13 @@ class StateStore:
         self._conn.row_factory = sqlite3.Row
         self._lock = threading.Lock()
         with self._lock:
+            # Two anypic pages can run concurrently (engine limit 2); WAL +
+            # a busy timeout keeps them from failing with "database is locked".
+            try:
+                self._conn.execute("PRAGMA journal_mode=WAL")
+            except sqlite3.DatabaseError:
+                log.debug("Could not enable WAL for %s", db_path, exc_info=True)
+            self._conn.execute("PRAGMA busy_timeout=15000")
             self._conn.executescript(
                 """
                 CREATE TABLE IF NOT EXISTS downloads (
@@ -57,6 +64,22 @@ class StateStore:
             cur = self._conn.execute(
                 "SELECT * FROM downloads WHERE image_url = ?", (url,))
             return cur.fetchone()
+
+    def get_existing(self, url: str, *, verify: bool = True) -> sqlite3.Row | None:
+        """Return a cached row, dropping it when its file no longer exists."""
+        row = self.get_by_url(url)
+        if row and verify:
+            cached = row["file"]
+            if not cached or not Path(cached).exists():
+                self.delete_by_url(url)
+                return None
+        return row
+
+    def delete_by_url(self, url: str) -> None:
+        with self._lock:
+            self._conn.execute(
+                "DELETE FROM downloads WHERE image_url = ?", (url,))
+            self._conn.commit()
 
     def get_by_md5(self, md5: str) -> sqlite3.Row | None:
         with self._lock:
@@ -151,7 +174,8 @@ class Downloader:
             return res
 
         if self.cfg.dedup:
-            existing = self.state.get_by_url(url)
+            existing = self.state.get_existing(
+                url, verify=bool(self.cfg.get("verify_file_exists", True)))
             if existing:
                 res.status = "skipped-url"
                 res.note = f"already saved as {existing['file']}"

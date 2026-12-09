@@ -69,6 +69,22 @@ plus three narrow follow-ups from the verification pass.
 - **P11 — archive SQLite.** WAL + 15 s busy timeout before the WAL switch, with a
   once-per-manager fallback warning when WAL is unavailable; regression in
   `tests/test_archive.py`.
+- **AnyPic hardening (app v4.9.0 / vendored engine 1.2.0).** The vendored package no
+  longer reads or writes the host `config.json`: `load_config(read_config=False)` merges
+  defaults + `configs/anypic-dl.json` + task overrides only. The hardcoded gallery-dl
+  executable/config paths are gone (`shutil.which` + `None`), and the gallery-dl bridge
+  is portable again. The browser tier now resolves `browser.engine` and
+  `browser.channel`: on Windows it launches the installed Edge via Playwright
+  (`channel="msedge"`), then Chrome, then bundled Chromium only as a fallback; launch
+  failures are cached for the process with an explicit “install Edge/Chrome or run
+  playwright install chromium” message. AnyPic’s state DB uses WAL + 15 s busy timeout,
+  drops a cached image row when its file disappeared (`verify_file_exists`), and
+  survives two concurrent engine slots. Multi-file pages get a readable
+  `"<slug> (N files)"` archive name plus `container`/`file_count` metadata. The
+  vendored tree now records its origin/patches in `anypic/VENDORED.md` and carries
+  the upstream MIT notice in `anypic/LICENSE`. Deferred:
+  Moli/Scrapling/Camoufox adapters, homepage/video routing heuristics, and per-file
+  archive rows.
 - **GUI handler I/O.** Add/remove/retry/clear/start handlers and the busy-branch enqueue
   now use `run_blocking`; remove errors are surfaced. Stats/archive renders still read
   synchronously (deferred).

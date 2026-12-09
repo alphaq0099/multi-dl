@@ -11,4 +11,4 @@ Designed to be importable as a library::
     result = process_url("https://example.com/blog/post", cfg)
 """
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"

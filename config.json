@@ -1,5 +1,5 @@
 {
-    "version": "4.8.0",
+    "version": "4.9.0",
     "general": {
         "download_dir": "downloads",
         "concurrent_downloads": 3,
@@ -119,6 +119,12 @@
         "dedup": true,
         "browser_enabled": true,
         "config_file": "configs/anypic-dl.json",
-        "handle_unknown_pages": true
+        "handle_unknown_pages": true,
+        "verify_file_exists": true,
+        "browser_engine": "auto",
+        "browser_channel": "auto",
+        "browser_timeout": 45000,
+        "browser_scroll_steps": 12,
+        "browser_scroll_wait": 350
     }
 }

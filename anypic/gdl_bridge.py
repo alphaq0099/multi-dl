@@ -12,6 +12,7 @@ of looking hung; ``-v`` streams gallery-dl's output directly.
 from __future__ import annotations
 
 import logging
+import shutil
 import subprocess
 import threading
 import time
@@ -51,9 +52,12 @@ def _available(cfg: Config) -> tuple[str | None, str | None]:
     g = cfg.gallery_dl
     exe = g.get("executable") if isinstance(g, dict) else None
     conf = g.get("config") if isinstance(g, dict) else None
-    if not exe or not Path(exe).exists():
+    if not exe:
         return None, None
-    return exe, conf
+    resolved = shutil.which(exe) or (exe if Path(exe).exists() else None)
+    if not resolved:
+        return None, None
+    return resolved, conf
 
 
 def probe_supported(cfg: Config) -> bool:

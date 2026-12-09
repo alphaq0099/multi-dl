@@ -102,8 +102,10 @@ def test_entry_mapping_single_file(tmp_path):
 def test_entry_mapping_multi_file_uses_page_folder(tmp_path):
     backend = make_backend(tmp_path)
     entry = backend._entry_from_result(make_task(tmp_path), page_result(downloaded=3, skipped=1))
-    assert entry.file_name == "photo-dump"          # page slug folder
+    assert entry.file_name == "photo-dump (3 files)"  # page slug + file count
     assert entry.file_size == 10_000 + 10_001 + 10_002
+    assert entry.metadata["container"] is True
+    assert entry.metadata["file_count"] == 3
     assert entry.metadata["skipped_count"] == 1
     assert entry.metadata["skipped_files"] == ["/out/some-random-blog.example/photo-dump/s0.jpg"]
 
@@ -142,6 +144,9 @@ def test_config_bridge_forces_gallery_dl_off(tmp_path):
     assert cfg.gallery_dl["enabled"] is False
     assert cfg.get("layout") == "flat"   # dispatcher already provides the host layer
     assert cfg.browser["enabled"] is True
+    assert cfg.browser["engine"] == "auto"
+    assert cfg.browser["channel"] == "auto"
+    assert cfg.get("verify_file_exists") is True
     assert str(cfg.data_dir).endswith("data\\anypic") or str(cfg.data_dir).endswith("data/anypic")
 
 

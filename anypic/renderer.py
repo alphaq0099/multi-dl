@@ -9,6 +9,10 @@ in the HTML at all.
 from __future__ import annotations
 
 import logging
+import os
+import shutil
+import sys
+import threading
 import time
 from typing import Any
 
@@ -16,6 +20,14 @@ from .config import Config
 from .models import ImageCandidate
 
 log = logging.getLogger("anypic.render")
+
+_LAUNCH_LOCK = threading.Lock()
+_LAUNCH_STATE: dict[str, Any] = {"resolved": False, "channel": None, "error": None}
+_UNSET = object()
+
+
+class BrowserUnavailable(RuntimeError):
+    """No usable Playwright browser (system channel or bundled Chromium)."""
 
 _DOM_HARVEST_JS = """
 () => {
@@ -49,6 +61,119 @@ _MISSING_BROWSER_HINTS = ("executable doesn't exist", "browserType.launch", "ins
                           "Looks like Playwright was just installed")
 
 
+def _installed(path: str | None) -> bool:
+    return bool(path) and os.path.isfile(path)
+
+
+def edge_installed() -> bool:
+    """Best-effort detection of Microsoft Edge (used by Playwright channel)."""
+    if shutil.which("msedge"):
+        return True
+    roots = (
+        os.environ.get("PROGRAMFILES(X86)"),
+        os.environ.get("PROGRAMFILES"),
+        os.environ.get("LOCALAPPDATA"),
+    )
+    return any(_installed(root and os.path.join(
+        root, "Microsoft", "Edge", "Application", "msedge.exe")) for root in roots)
+
+
+def chrome_installed() -> bool:
+    """Best-effort detection of Google Chrome."""
+    if shutil.which("chrome") or shutil.which("google-chrome"):
+        return True
+    if sys.platform == "darwin" and _installed(
+            "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"):
+        return True
+    roots = (
+        os.environ.get("PROGRAMFILES"),
+        os.environ.get("PROGRAMFILES(X86)"),
+        os.environ.get("LOCALAPPDATA"),
+    )
+    suffixes = (
+        r"Google\Chrome\Application\chrome.exe",
+        r"Google\Chrome Beta\Application\chrome.exe",
+    )
+    return any(_installed(root and os.path.join(root, suffix))
+               for root in roots for suffix in suffixes)
+
+
+def resolve_channel(value: str | None) -> str | None:
+    """Map a config value to a Playwright channel (None = bundled Chromium)."""
+    value = (value or "auto").strip().lower()
+    if value in ("chromium", "bundled", "none", ""):
+        return None
+    if value in ("msedge", "edge"):
+        return "msedge"
+    if value in ("chrome", "google-chrome"):
+        return "chrome"
+    if value == "auto":
+        if sys.platform == "win32" and edge_installed():
+            return "msedge"
+        if chrome_installed():
+            return "chrome"
+        return None
+    log.warning("Unknown browser channel %r; falling back to bundled Chromium", value)
+    return None
+
+
+def _candidate_channels(cfg: Config) -> list[str | None]:
+    bcfg = cfg.browser
+    requested = str(bcfg.get("channel", "auto") or "auto")
+    primary = resolve_channel(requested)
+    candidates: list[str | None] = []
+    if primary:
+        candidates.append(primary)
+    if requested not in ("chromium", "bundled"):
+        candidates.append(None)
+    # preserve order, drop duplicates
+    return list(dict.fromkeys(candidates))
+
+
+def _launch_browser(pw: Any, cfg: Config) -> Any:
+    """Launch a system Edge/Chrome channel when possible, then bundled Chromium."""
+    proxy = cfg.get("proxy")
+    launch_args = {"headless": True, "proxy": {"server": proxy} if proxy else None}
+    with _LAUNCH_LOCK:
+        if _LAUNCH_STATE["error"]:
+            raise BrowserUnavailable(_LAUNCH_STATE["error"])
+        candidates = _candidate_channels(cfg)
+        preferred = _LAUNCH_STATE["channel"] if _LAUNCH_STATE["resolved"] else _UNSET
+        if preferred is not _UNSET and preferred in candidates:
+            candidates = [preferred] + [c for c in candidates if c != preferred]
+        errors: list[str] = []
+        for channel in candidates:
+            try:
+                browser = pw.chromium.launch(channel=channel, **launch_args)
+                _LAUNCH_STATE.update(resolved=True, channel=channel, error=None)
+                return browser
+            except Exception as exc:  # noqa: BLE001 — Playwright launch errors vary
+                label = channel or "bundled Chromium"
+                errors.append(f"{label}: {str(exc).splitlines()[0][:140]}")
+        message = (
+            "No browser available. Install Microsoft Edge or Google Chrome, "
+            "or run `playwright install chromium`. Tried: " + "; ".join(errors)
+        )
+        _LAUNCH_STATE.update(resolved=True, channel=None, error=message)
+        raise BrowserUnavailable(message)
+
+
+def _engine_available(cfg: Config) -> tuple[bool, str | None]:
+    bcfg = cfg.browser
+    enabled = bcfg.get("enabled", True)
+    if isinstance(enabled, str):
+        enabled = enabled.strip().lower() not in ("false", "0", "no", "off", "")
+    if not enabled:
+        return False, "browser disabled"
+    engine = str(bcfg.get("engine", "auto") or "auto").strip().lower()
+    if engine in ("none", "off", "disabled"):
+        return False, "browser engine disabled"
+    if engine not in ("auto", "playwright"):
+        return False, f"browser engine '{engine}' is not available; use playwright"
+    return True, None
+
+
+
 def _absolutize(page_url: str, raw: str) -> str | None:
     raw = (raw or "").strip()
     if not raw or raw.startswith(("data:", "blob:", "javascript:", "#")):
@@ -61,15 +186,21 @@ def _absolutize(page_url: str, raw: str) -> str | None:
 
 
 def render_page(url: str, cfg: Config) -> tuple[list[ImageCandidate], str | None]:
-    """Load *url* in headless Chromium.
+    """Load *url* in a headless browser.
 
-    Returns (candidates, error_message) — error_message is None on success.
+    Uses the system Edge/Chrome (Playwright ``channel``) when available, then
+    falls back to Playwright's bundled Chromium. Returns
+    (candidates, error_message) — error_message is None on success.
     """
+    available, reason = _engine_available(cfg)
+    if not available:
+        return [], reason
     bcfg = cfg.browser
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
-        return [], "playwright not installed"
+        return [], ("playwright not installed (pip install playwright); "
+                    "system Edge/Chrome is used automatically when available")
 
     candidates: list[ImageCandidate] = []
     sniffed: set[str] = set()
@@ -77,11 +208,7 @@ def render_page(url: str, cfg: Config) -> tuple[list[ImageCandidate], str | None
 
     try:
         with sync_playwright() as pw:
-            proxy = cfg.get("proxy")
-            browser = pw.chromium.launch(
-                headless=True,
-                proxy={"server": proxy} if proxy else None,
-            )
+            browser = _launch_browser(pw, cfg)
             try:
                 context = browser.new_context(
                     user_agent=cfg.user_agent,
@@ -171,6 +298,9 @@ def render_page(url: str, cfg: Config) -> tuple[list[ImageCandidate], str | None
                                 page_url=url))
             finally:
                 browser.close()
+    except BrowserUnavailable as e:
+        error = str(e)[:400]
+        log.debug("render unavailable for %s: %s", url, error)
     except Exception as e:  # noqa: BLE001
         msg = str(e)
         error = msg[:300]

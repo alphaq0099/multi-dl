@@ -29,7 +29,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-__version__ = "4.8.0"
+__version__ = "4.9.0"
 
 from core.terminal import Style, format_bytes, str_width, truncate_to_width
 
@@ -790,7 +790,7 @@ def handle_config_command(config: ConfigManager, args_list: List[str]) -> None:
         engine_limits = config.engine_limits
         domain_limits = config.domain_limits
         max_domain = config.get_max_per_domain()
-        cfg_ver = config.get("version", "4.8.0")
+        cfg_ver = config.get("version", "4.9.0")
 
         print(f"\n{Style.tag('⚙️', 'CONFIG', Style.CYAN)} {Style.bold(f'Current Configuration (v{cfg_ver})')}\n")
         print(f"  {Style.bold('🌐 General & Network:')}")

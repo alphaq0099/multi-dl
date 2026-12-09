@@ -87,7 +87,7 @@ class ConfigManager:
     DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config.json"
 
     DEFAULT_SCHEMA: Dict[str, Any] = {
-        "version": "4.8.0",
+        "version": "4.9.0",
         "general": {
             "download_dir": "downloads",
             "concurrent_downloads": 3,
@@ -183,7 +183,13 @@ class ConfigManager:
             "timeout": 30,
             "retries": 3,
             "dedup": True,
+            "verify_file_exists": True,
             "browser_enabled": True,
+            "browser_engine": "auto",
+            "browser_channel": "auto",
+            "browser_timeout": 45000,
+            "browser_scroll_steps": 12,
+            "browser_scroll_wait": 350,
             "handle_unknown_pages": True,
             "config_file": "configs/anypic-dl.json",
         },

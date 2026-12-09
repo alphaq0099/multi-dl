@@ -17,6 +17,7 @@ from core.storage import atomic_json_write
 
 from core.models import ArchiveEntry, MediaType
 from core.exceptions import ArchiveDuplicateError
+from core.media import detect_media_type
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +49,9 @@ class ArchiveManager:
                 data = json.loads(path.read_text(encoding='utf-8'))
                 data['media_type'] = MediaType(data['media_type'])
                 data['downloaded_at'] = datetime.fromisoformat(data['downloaded_at'])
-                self.add_entry(ArchiveEntry(**data))
+                entry = ArchiveEntry(**data)
+                self.add_entry(entry)
+                self.add_file_entries(entry)
                 path.unlink()
             except (OSError, ValueError, TypeError, sqlite3.Error, ArchiveDuplicateError):
                 logging.getLogger(__name__).warning('A pending download-history record could not be restored; it has been preserved.')
@@ -97,6 +100,27 @@ class ArchiveManager:
             conn.execute("CREATE INDEX IF NOT EXISTS idx_backend ON downloads(backend);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_source_site ON downloads(source_site);")
             conn.execute("CREATE INDEX IF NOT EXISTS idx_downloaded_at ON downloads(downloaded_at);")
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS download_files (
+                    id              TEXT PRIMARY KEY,
+                    entry_id        TEXT,
+                    parent_url      TEXT NOT NULL,
+                    url             TEXT,
+                    backend         TEXT NOT NULL,
+                    file_path       TEXT NOT NULL,
+                    file_name       TEXT NOT NULL,
+                    file_hash       TEXT,
+                    file_size       INTEGER,
+                    media_type      TEXT DEFAULT 'unknown',
+                    metadata_json   TEXT,
+                    downloaded_at   TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    UNIQUE(file_path, backend)
+                );
+            """)
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_files_parent ON download_files(parent_url);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_files_backend ON download_files(backend);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_files_name ON download_files(file_name);")
+            conn.execute("CREATE INDEX IF NOT EXISTS idx_files_downloaded ON download_files(downloaded_at);")
             conn.commit()
 
     @staticmethod
@@ -218,6 +242,76 @@ class ArchiveManager:
             except sqlite3.IntegrityError as e:
                 raise ArchiveDuplicateError(f"Entry already exists in archive: {e}")
 
+    def add_file_entries(self, entry: ArchiveEntry) -> int:
+        """Record child rows for a container/multi-file page.
+
+        The page-level ``downloads`` row stays the dedup key; these rows make
+        individual files searchable (`archive --files`) without changing the
+        existing one-row-per-page behavior.
+        """
+        files = (entry.metadata or {}).get("downloaded_files") or []
+        urls = (entry.metadata or {}).get("downloaded_file_urls") or []
+        if not files:
+            return 0
+        rows = []
+        for index, raw in enumerate(files):
+            path = Path(str(raw))
+            try:
+                if not path.is_file():
+                    continue
+                size = path.stat().st_size
+            except OSError:
+                continue
+            rows.append((
+                str(uuid.uuid4()),
+                entry.id,
+                entry.url,
+                urls[index] if index < len(urls) else None,
+                entry.backend,
+                str(path.resolve()),
+                path.name,
+                None,
+                size,
+                detect_media_type(path.name).value,
+                None,
+                entry.downloaded_at.isoformat() if entry.downloaded_at else datetime.now(timezone.utc).isoformat(),
+            ))
+        if not rows:
+            return 0
+        with self._get_connection() as conn:
+            for row in rows:
+                conn.execute(
+                    """
+                    INSERT OR REPLACE INTO download_files (
+                        id, entry_id, parent_url, url, backend, file_path,
+                        file_name, file_hash, file_size, media_type,
+                        metadata_json, downloaded_at
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    row,
+                )
+            conn.commit()
+        return len(rows)
+
+    def list_files(self, parent_url: Optional[str] = None, limit: int = 50,
+                   backend: Optional[str] = None) -> List[Dict[str, object]]:
+        """List child file rows, newest first, optionally filtered by page URL."""
+        with self._get_connection() as conn:
+            sql = "SELECT * FROM download_files"
+            clauses, params = [], []
+            if parent_url:
+                clauses.append("parent_url = ?")
+                params.append(parent_url)
+            if backend:
+                clauses.append("backend = ?")
+                params.append(backend)
+            if clauses:
+                sql += " WHERE " + " AND ".join(clauses)
+            sql += " ORDER BY downloaded_at DESC LIMIT ?"
+            params.append(int(limit))
+            cursor = conn.execute(sql, params)
+            return [dict(row) for row in cursor.fetchall()]
+
     def delete_by_url(self, url: str, backend: Optional[str] = None) -> bool:
         """Deletes a download record by URL. Returns True if a record was removed."""
         with self._get_connection() as conn:
@@ -226,9 +320,17 @@ class ArchiveManager:
                     "DELETE FROM downloads WHERE url = ? AND backend = ?",
                     (url, backend)
                 )
+                conn.execute(
+                    "DELETE FROM download_files WHERE parent_url = ? AND backend = ?",
+                    (url, backend)
+                )
             else:
                 cursor = conn.execute(
                     "DELETE FROM downloads WHERE url = ?",
+                    (url,)
+                )
+                conn.execute(
+                    "DELETE FROM download_files WHERE parent_url = ?",
                     (url,)
                 )
             conn.commit()
@@ -238,6 +340,7 @@ class ArchiveManager:
         """Deletes a download record by its unique ID. Returns True if removed."""
         with self._get_connection() as conn:
             cursor = conn.execute("DELETE FROM downloads WHERE id = ?", (entry_id,))
+            conn.execute("DELETE FROM download_files WHERE entry_id = ?", (entry_id,))
             conn.commit()
             return cursor.rowcount > 0
 
@@ -260,6 +363,7 @@ class ArchiveManager:
         """Removes all download records from the archive. Returns count deleted."""
         with self._get_connection() as conn:
             cursor = conn.execute("DELETE FROM downloads")
+            conn.execute("DELETE FROM download_files")
             conn.commit()
             return cursor.rowcount
 
@@ -298,6 +402,11 @@ class ArchiveManager:
                 stats["by_backend"][row["backend"]] = row["count_by_backend"]
                 stats["total_count"] += row["count_by_backend"]
                 stats["total_bytes"] += row["total_bytes"]
+            file_row = conn.execute(
+                "SELECT COUNT(*) AS n, COALESCE(SUM(file_size), 0) AS b FROM download_files"
+            ).fetchone()
+            stats["file_count"] = int(file_row["n"] or 0)
+            stats["file_bytes"] = int(file_row["b"] or 0)
             return stats
 
     @staticmethod

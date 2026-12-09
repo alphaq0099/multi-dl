@@ -33,11 +33,13 @@
 | **`terabox-dl`** | TeraBox cloud shares (`terabox.com`, `1024tera.com`, `teraboxlink.com`, `mirrobox.com`, etc.) | Direct link scraper, multi-chunk sequential streaming, HTTP Range resume |
 | **`telegram-dl`** | Telegram public channels, private channels, groups, and topic forums (`t.me/...`) | Native Telethon MTProto client, interactive login wizard, session reuse |
 | **`cyberdrop-dl`** | Bunkr, Pixeldrain, Catbox, Gofile, Saint.to, Mega.nz, Google Drive folders, Yandex Disk, forum aggregators, locker crawlers | Multi-threaded locker crawling, dynamic sandbox, automatic retry |
-| **`anypic-dl`** | Any image-bearing webpage, personal blogs, direct picture links with no dedicated extractor | Smart full-resolution image discovery, static HTML & dynamic page parsing; optional browser fallback via system Edge/Chrome; site roots go to yt-dlp unless `claim_homepages` is enabled |
+| **`anypic-dl`** | Any image-bearing webpage, personal blogs, direct picture links with no dedicated extractor | Smart full-resolution image discovery, static HTML & dynamic page parsing; optional browser fallback via system Edge/Chrome; optional Moli/Camoufox/Scrapling engines; site roots go to yt-dlp unless `claim_homepages` is enabled |
 
 > **Routing note:** a bare homepage (`https://site/`) is not treated as an image page. It goes to yt-dlp’s generic extractor by default; set `"claim_homepages": true` in `configs/anypic-dl.json` if you want anypic to scrape homepages. Direct image links consistently go to anypic-dl, including when gallery-dl only matches its `DirectlinkExtractor`.
 
 > **Archive note:** a multi-image anypic page is one container row named `<slug> (N files)`; an already-complete page is recorded too, so re-adding it skips instead of re-probing every image.
+
+> **Per-file archive:** container pages also write additive child rows in `download_files`; inspect them with `python multi-dl.py archive --files [page-url]`. The existing page rows and dedup behavior are unchanged.
 
 > **AnyPic browser fallback:** Playwright is included in `requirements.txt`. On Windows it drives the installed **Edge** (`browser_channel: auto`), so no Chromium download is needed; it falls back to Chrome, then bundled Chromium. On systems without either, run `playwright install chromium` or set `browser_enabled: false`. The settings live in `configs/anypic-dl.json` (`browser_engine`, `browser_channel`).
 

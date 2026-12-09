@@ -328,6 +328,23 @@ def _print_archive_table(entries: List[ArchiveEntry]) -> None:
     print(f"  {'─' * (max_w - 4)}\n")
 
 
+def _print_archive_files(rows: List[Dict[str, object]]) -> None:
+    """Render per-file archive rows: Date | Engine | Size | File | Page."""
+    term_width = shutil.get_terminal_size((80, 24)).columns
+    max_w = min(140, max(80, term_width - 2))
+    avail = max(20, max_w - 58)
+    print(f"  {Style.dim('Date'):12}{Style.dim('Engine'):16}{Style.dim('Size'):13}"
+          f"{Style.dim('File')}")
+    print(f"  {'─' * (max_w - 4)}")
+    for row in rows:
+        dt = str(row.get("downloaded_at") or "")[:10] or "----/--/--"
+        size = format_bytes(row.get("file_size") or 0)
+        name = truncate_to_width(str(row.get("file_name") or row.get("file_path") or ""), avail)
+        print(f"  {Style.dim(dt):12}{Style.engine_badge(str(row.get('backend') or 'auto')):16}"
+              f"{Style.white(size):13}{Style.white(name)}")
+    print(f"  {'─' * (max_w - 4)}\n")
+
+
 def silence_run_notifications(config: ConfigManager, options: Optional[dict] = None) -> None:
     """Disables completion chimes for this run only (in-memory; nothing persisted)."""
     if options and options.get("no_sound"):
@@ -1610,6 +1627,8 @@ def main():
     arc_parser = subparsers.add_parser("archive", help="Inspect download archive")
     arc_parser.add_argument("--stats", action="store_true", help="Show summary metrics")
     arc_parser.add_argument("--search", "-s", help="Search history by keyword")
+    arc_parser.add_argument("--files", nargs="?", const="",
+                            help="List per-file archive rows, optionally for one page URL")
     arc_parser.add_argument("--list", "-l", action="store_true", help="List recent download records")
     arc_parser.add_argument("--limit", type=int, default=20, help="Max entries to display (default: 20)")
     arc_parser.add_argument("--remove", help="Remove an entry by URL or ID from the archive")
@@ -1793,6 +1812,14 @@ def main():
                 print(f"{Style.tag('✅', 'REMOVED', Style.GREEN)} Removed record: {Style.white(target)}")
             else:
                 print(f"{Style.tag('⚠️', 'NOT FOUND', Style.YELLOW)} No matching entry found for: {target}")
+        elif getattr(args, "files", None) is not None:
+            rows = archive.list_files(parent_url=args.files or None,
+                                      limit=args.limit or 50)
+            if not rows:
+                print(f"\n{Style.tag('📁', 'ARCHIVE', Style.CYAN)} No per-file records found.")
+            else:
+                print(f"\n{Style.tag('📁', 'ARCHIVE', Style.CYAN)} {Style.bold(f'Per-file Records (Last {len(rows)})')}:\n")
+                _print_archive_files(rows)
         elif getattr(args, "search", None):
             results = archive.search(args.search)
             if not results:

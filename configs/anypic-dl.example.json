@@ -30,5 +30,11 @@
   "// Site roots (/) go to yt-dlp unless this is true": "",
   "claim_homepages": false,
   "// Stop parsing HTML beyond this many bytes (safety cap)": "",
-  "max_html_bytes": 5000000
+  "max_html_bytes": 5000000,
+  "// Browser engine: auto|playwright|moli|camoufox|scrapling|none": "",
+  "// Moli CDP endpoint (run moli serve --layout --resource)": "",
+  "moli_url": "http://127.0.0.1:9222",
+  "// Camoufox GeoIP / Scrapling Cloudflare options": "",
+  "camoufox_geoip": false,
+  "scrapling_solve_cloudflare": true
 }

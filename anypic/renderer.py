@@ -168,8 +168,9 @@ def _engine_available(cfg: Config) -> tuple[bool, str | None]:
     engine = str(bcfg.get("engine", "auto") or "auto").strip().lower()
     if engine in ("none", "off", "disabled"):
         return False, "browser engine disabled"
-    if engine not in ("auto", "playwright"):
-        return False, f"browser engine '{engine}' is not available; use playwright"
+    if engine not in ("auto", "playwright", "moli", "camoufox", "scrapling"):
+        return False, (f"browser engine '{engine}' is not available; "
+                       "use auto, playwright, moli, camoufox or scrapling")
     return True, None
 
 
@@ -185,17 +186,110 @@ def _absolutize(page_url: str, raw: str) -> str | None:
     return url if url.startswith(("http://", "https://")) else None
 
 
-def render_page(url: str, cfg: Config) -> tuple[list[ImageCandidate], str | None]:
-    """Load *url* in a headless browser.
+def _dedupe_candidates(candidates: list[ImageCandidate]) -> list[ImageCandidate]:
+    best: dict[str, ImageCandidate] = {}
+    for c in candidates:
+        cur = best.get(c.url)
+        if cur is None or (c.score, c.declared_width or 0) > (cur.score, cur.declared_width or 0):
+            best[c.url] = c
+    return list(best.values())
 
-    Uses the system Edge/Chrome (Playwright ``channel``) when available, then
-    falls back to Playwright's bundled Chromium. Returns
-    (candidates, error_message) — error_message is None on success.
-    """
-    available, reason = _engine_available(cfg)
-    if not available:
-        return [], reason
+
+def _new_context(browser, cfg: Config):
+    context = browser.new_context(
+        user_agent=cfg.user_agent,
+        viewport={"width": 1920, "height": 1080},
+        accept_downloads=False,
+    )
+    _block_nonessential(context)
+    return context
+
+
+def _harvest_page(page, url: str, cfg: Config,
+                  candidates: list[ImageCandidate], sniffed: set[str]) -> None:
+    """Response-sniff + lazy-scroll + DOM harvest for a Playwright-like page."""
     bcfg = cfg.browser
+
+    def on_response(resp):
+        try:
+            ct = (resp.headers or {}).get("content-type", "").lower()
+            if ct.startswith("image/") and resp.status == 200:
+                u = resp.url
+                if u and u not in sniffed:
+                    sniffed.add(u)
+                    candidates.append(ImageCandidate(
+                        url=u, source="response", score=38, page_url=url))
+        except Exception:  # noqa: BLE001
+            pass
+
+    page.on("response", on_response)
+
+    # connection resets on filtered/Cloudflare sites are intermittent — a
+    # fresh attempt often gets through
+    attempts = 3
+    for i in range(1, attempts + 1):
+        try:
+            page.goto(url, wait_until="domcontentloaded", timeout=bcfg.get("timeout", 45000))
+            break
+        except Exception as ge:  # noqa: BLE001
+            if i == attempts or "net::ERR_" not in str(ge):
+                raise RuntimeError(
+                    f"page unreachable after {i} connection attempt(s): {str(ge).splitlines()[0]}"
+                ) from ge
+            log.debug("goto attempt %d/%d failed (%s) — retrying",
+                      i, attempts, str(ge).splitlines()[0])
+            page.wait_for_timeout(2500)
+
+    # if an anti-bot challenge is showing, a real browser usually solves it
+    deadline = time.monotonic() + 15
+    while time.monotonic() < deadline:
+        title = (page.title() or "").lower()
+        if not any(m in title for m in (
+                "just a moment", "attention required", "checking your browser",
+                "verifying you are human", "please wait")):
+            break
+        log.debug("challenge page detected, waiting for auto-solve")
+        page.wait_for_timeout(1000)
+
+    # scroll to trigger lazy loading
+    steps = bcfg.get("scroll_steps", 12)
+    wait = bcfg.get("scroll_wait", 350)
+    for _ in range(steps):
+        page.evaluate(
+            "() => window.scrollBy(0, Math.ceil(document.body.scrollHeight"
+            f" / {steps}))"
+        )
+        page.wait_for_timeout(wait)
+    page.evaluate("window.scrollTo(0, 0)")
+    page.wait_for_timeout(500)
+
+    dom: list[dict[str, Any]] = page.evaluate(_DOM_HARVEST_JS) or []
+    for item in dom:
+        src = item.get("src") or ""
+        kind = item.get("kind") or "dom"
+        if kind == "srcset":
+            for part in src.split(","):
+                bits = part.strip().split()
+                if not bits:
+                    continue
+                u = _absolutize(url, bits[0])
+                w = int(bits[1][:-1]) if len(bits) > 1 and bits[1].endswith("w") else 0
+                if u:
+                    candidates.append(ImageCandidate(
+                        url=u, source="dom-srcset", score=30,
+                        declared_width=w or None, page_url=url))
+        else:
+            u = _absolutize(url, src)
+            if u:
+                score = {"anchor": 50, "data": 35, "img": 22, "css": 12}.get(kind, 20)
+                candidates.append(ImageCandidate(
+                    url=u, source=f"dom-{kind}", score=score,
+                    declared_width=(item.get("w") or None),
+                    declared_height=(item.get("h") or None),
+                    page_url=url))
+
+
+def _render_playwright(url: str, cfg: Config, engine: str) -> tuple[list[ImageCandidate], str | None]:
     try:
         from playwright.sync_api import sync_playwright
     except ImportError:
@@ -205,99 +299,34 @@ def render_page(url: str, cfg: Config) -> tuple[list[ImageCandidate], str | None
     candidates: list[ImageCandidate] = []
     sniffed: set[str] = set()
     error: str | None = None
-
     try:
         with sync_playwright() as pw:
-            browser = _launch_browser(pw, cfg)
+            if engine == "moli":
+                target = str(cfg.browser.get("moli_url") or "http://127.0.0.1:9222")
+                try:
+                    browser = pw.chromium.connect_over_cdp(target)
+                except Exception as exc:  # noqa: BLE001
+                    raise BrowserUnavailable(
+                        f"Moli is not reachable at {target}. "
+                        f"Run `moli serve --layout --resource` first. ({exc})"
+                    ) from exc
+            else:
+                browser = _launch_browser(pw, cfg)
+            context = None
             try:
-                context = browser.new_context(
-                    user_agent=cfg.user_agent,
-                    viewport={"width": 1920, "height": 1080},
-                    accept_downloads=False,
-                )
-                _block_nonessential(context)
+                context = _new_context(browser, cfg)
                 page = context.new_page()
-
-                def on_response(resp):
-                    try:
-                        ct = (resp.headers or {}).get("content-type", "").lower()
-                        if ct.startswith("image/") and resp.status == 200:
-                            u = resp.url
-                            if u and u not in sniffed:
-                                sniffed.add(u)
-                                candidates.append(ImageCandidate(
-                                    url=u, source="response", score=38, page_url=url))
-                    except Exception:  # noqa: BLE001
-                        pass
-
-                page.on("response", on_response)
-
-                # connection resets on filtered/Cloudflare sites are
-                # intermittent — a fresh attempt often gets through
-                attempts = 3
-                for i in range(1, attempts + 1):
-                    try:
-                        page.goto(url, wait_until="domcontentloaded", timeout=bcfg.get("timeout", 45000))
-                        break
-                    except Exception as ge:  # noqa: BLE001
-                        if i == attempts or "net::ERR_" not in str(ge):
-                            raise RuntimeError(
-                                f"page unreachable after {i} connection attempt(s): {str(ge).splitlines()[0]}"
-                            ) from ge
-                        log.debug("goto attempt %d/%d failed (%s) — retrying",
-                                  i, attempts, str(ge).splitlines()[0])
-                        page.wait_for_timeout(2500)
-
-                # if an anti-bot challenge is showing, a real browser usually
-                # solves it on its own; wait for the real page to appear
-                deadline = time.monotonic() + 15
-                while time.monotonic() < deadline:
-                    title = (page.title() or "").lower()
-                    if not any(m in title for m in (
-                            "just a moment", "attention required", "checking your browser",
-                            "verifying you are human", "please wait")):
-                        break
-                    log.debug("challenge page detected, waiting for auto-solve")
-                    page.wait_for_timeout(1000)
-
-                # scroll to trigger lazy loading
-                steps = bcfg.get("scroll_steps", 12)
-                wait = bcfg.get("scroll_wait", 350)
-                for _ in range(steps):
-                    page.evaluate(
-                        "() => window.scrollBy(0, Math.ceil(document.body.scrollHeight"
-                        f" / {steps}))"
-                    )
-                    page.wait_for_timeout(wait)
-                page.evaluate("window.scrollTo(0, 0)")
-                page.wait_for_timeout(500)
-
-                dom: list[dict[str, Any]] = page.evaluate(_DOM_HARVEST_JS) or []
-                for item in dom:
-                    src = item.get("src") or ""
-                    kind = item.get("kind") or "dom"
-                    if kind == "srcset":
-                        for part in src.split(","):
-                            bits = part.strip().split()
-                            if not bits:
-                                continue
-                            u = _absolutize(url, bits[0])
-                            w = int(bits[1][:-1]) if len(bits) > 1 and bits[1].endswith("w") else 0
-                            if u:
-                                candidates.append(ImageCandidate(
-                                    url=u, source="dom-srcset", score=30,
-                                    declared_width=w or None, page_url=url))
-                    else:
-                        u = _absolutize(url, src)
-                        if u:
-                            score = {"anchor": 50, "data": 35, "img": 22, "css": 12}.get(kind, 20)
-                            candidates.append(ImageCandidate(
-                                url=u, source=f"dom-{kind}", score=score,
-                                declared_width=(item.get("w") or None),
-                                declared_height=(item.get("h") or None),
-                                page_url=url))
+                _harvest_page(page, url, cfg, candidates, sniffed)
             finally:
-                browser.close()
+                if engine == "moli":
+                    # Leave the Moli server running for the next page.
+                    if context is not None:
+                        try:
+                            context.close()
+                        except Exception:  # noqa: BLE001
+                            pass
+                else:
+                    browser.close()
     except BrowserUnavailable as e:
         error = str(e)[:400]
         log.debug("render unavailable for %s: %s", url, error)
@@ -308,14 +337,83 @@ def render_page(url: str, cfg: Config) -> tuple[list[ImageCandidate], str | None
             error = ("Chromium not installed for Playwright. "
                      "Run: playwright install chromium")
         log.debug("render failed for %s: %s", url, msg)
+    return _dedupe_candidates(candidates), error
 
-    # dedup by URL keeping the highest-scoring / dimension-bearing entry
-    best: dict[str, ImageCandidate] = {}
-    for c in candidates:
-        cur = best.get(c.url)
-        if cur is None or (c.score, c.declared_width or 0) > (cur.score, cur.declared_width or 0):
-            best[c.url] = c
-    return list(best.values()), error
+
+def _render_camoufox(url: str, cfg: Config) -> tuple[list[ImageCandidate], str | None]:
+    try:
+        from camoufox.sync_api import Camoufox
+    except ImportError:
+        return [], ("camoufox not installed (pip install camoufox && camoufox fetch)")
+
+    candidates: list[ImageCandidate] = []
+    sniffed: set[str] = set()
+    error: str | None = None
+    proxy = cfg.get("proxy")
+    try:
+        with Camoufox(
+            headless=True,
+            proxy={"server": proxy} if proxy else None,
+            geoip=bool(cfg.browser.get("camoufox_geoip", False)),
+        ) as browser:
+            context = _new_context(browser, cfg)
+            page = context.new_page()
+            _harvest_page(page, url, cfg, candidates, sniffed)
+    except Exception as e:  # noqa: BLE001
+        error = str(e)[:300]
+        log.debug("camoufox render failed for %s: %s", url, error)
+    return _dedupe_candidates(candidates), error
+
+
+def _render_scrapling(url: str, cfg: Config) -> tuple[list[ImageCandidate], str | None]:
+    try:
+        from scrapling.fetchers import StealthyFetcher
+    except ImportError:
+        return [], ("scrapling not installed (pip install 'scrapling[fetchers]' "
+                    "&& scrapling install)")
+    try:
+        page = StealthyFetcher.fetch(
+            url,
+            headless=True,
+            solve_cloudflare=bool(cfg.browser.get("scrapling_solve_cloudflare", True)),
+        )
+        html = getattr(page, "html_content", None)
+        if callable(html):
+            html = html()
+        if not html:
+            html = getattr(page, "body", None) or getattr(page, "html", None)
+        if isinstance(html, bytes):
+            html = html.decode("utf-8", "replace")
+        if not html:
+            return [], "scrapling returned no HTML"
+        from .extract import extract_candidates
+        from .rules import is_junk
+        candidates = [
+            c for c in extract_candidates(url, html)
+            if not is_junk(c.url, cfg.include_svg)
+        ]
+        return _dedupe_candidates(candidates), None
+    except Exception as e:  # noqa: BLE001
+        return [], f"scrapling failed: {str(e)[:260]}"
+
+
+def render_page(url: str, cfg: Config) -> tuple[list[ImageCandidate], str | None]:
+    """Load *url* in a headless browser using the configured engine.
+
+    ``auto``/``playwright`` use system Edge/Chrome then bundled Chromium.
+    ``moli`` connects to a running Moli CDP endpoint. ``camoufox`` and
+    ``scrapling`` are opt-in stealth engines. Returns
+    (candidates, error_message) — error_message is None on success.
+    """
+    available, reason = _engine_available(cfg)
+    if not available:
+        return [], reason
+    engine = str(cfg.browser.get("engine", "auto") or "auto").strip().lower()
+    if engine == "scrapling":
+        return _render_scrapling(url, cfg)
+    if engine == "camoufox":
+        return _render_camoufox(url, cfg)
+    return _render_playwright(url, cfg, engine)
 
 
 def _block_nonessential(context) -> None:

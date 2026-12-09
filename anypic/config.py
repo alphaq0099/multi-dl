@@ -48,8 +48,11 @@ DEFAULTS: dict[str, Any] = {
     },
     "browser": {
         "enabled": True,
-        "engine": "auto",        # auto | playwright | none (moli reserved)
+        "engine": "auto",        # auto | playwright | moli | camoufox | scrapling | none
         "channel": "auto",       # auto | msedge | chrome | chromium
+        "moli_url": "http://127.0.0.1:9222",
+        "camoufox_geoip": False,
+        "scrapling_solve_cloudflare": True,
         "timeout": 45_000,      # Playwright milliseconds
         "scroll_steps": 12,
         "scroll_wait": 350,     # ms between scroll steps

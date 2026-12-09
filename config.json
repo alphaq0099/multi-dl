@@ -127,6 +127,9 @@
         "browser_scroll_steps": 12,
         "browser_scroll_wait": 350,
         "claim_homepages": false,
-        "max_html_bytes": 5000000
+        "max_html_bytes": 5000000,
+        "moli_url": "http://127.0.0.1:9222",
+        "camoufox_geoip": false,
+        "scrapling_solve_cloudflare": true
     }
 }

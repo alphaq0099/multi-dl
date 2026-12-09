@@ -142,6 +142,10 @@ class AnyPicBackend(BaseBackend):
             "enabled": bool(browser_enabled),
             "engine": self.config.get("browser_engine", "auto"),
             "channel": self.config.get("browser_channel", "auto"),
+            "moli_url": self.config.get("moli_url", "http://127.0.0.1:9222"),
+            "camoufox_geoip": bool(self.config.get("camoufox_geoip", False)),
+            "scrapling_solve_cloudflare": bool(
+                self.config.get("scrapling_solve_cloudflare", True)),
             "timeout": self.config.get("browser_timeout", 45_000),
             "scroll_steps": self.config.get("browser_scroll_steps", 12),
             "scroll_wait": self.config.get("browser_scroll_wait", 350),
@@ -354,6 +358,7 @@ class AnyPicBackend(BaseBackend):
             metadata={
                 "tier": result.tier,
                 "downloaded_files": downloaded_files,
+                "downloaded_file_urls": [r.url for r in downloaded],
                 "skipped_files": skipped_files,
                 "all_skipped": all_skipped,
                 "file_count": len(downloaded_files),

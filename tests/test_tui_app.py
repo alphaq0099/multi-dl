@@ -779,6 +779,7 @@ async def test_stdout_and_warnings_are_captured_into_the_log(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows terminal-window path")
 async def test_auth_button_spawns_a_terminal_window(tmp_path, monkeypatch):
     calls = []
 

@@ -81,5 +81,8 @@ def test_browser_engine_availability(tmp_path):
         {"browser": {"enabled": "false", "engine": "auto"}}, tmp_path))[1] == "browser disabled"
     assert _engine_available(Config(
         {"browser": {"enabled": True, "engine": "none"}}, tmp_path))[1] == "browser engine disabled"
+    for engine in ("moli", "camoufox", "scrapling"):
+        assert _engine_available(Config(
+            {"browser": {"enabled": True, "engine": engine}}, tmp_path))[0] is True
     assert "not available" in _engine_available(Config(
-        {"browser": {"enabled": True, "engine": "moli"}}, tmp_path))[1]
+        {"browser": {"enabled": True, "engine": "unknown"}}, tmp_path))[1]

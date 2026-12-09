@@ -4,16 +4,20 @@
 
 - Config isolation (`load_config(read_config=False)`), portable gallery-dl paths.
 - System Edge → Chrome → bundled Chromium browser channels; cached launch checks.
+- Optional browser engines: Moli (CDP), Camoufox, Scrapling (all opt-in).
 - WAL + busy-timeout state DB; missing-file re-download; all-skipped pages archived.
 - Homepages → yt-dlp unless `claim_homepages`; direct images → anypic consistently.
 - Ranged-GET probing (no second HEAD), quiet embedding, HTML cap, `.part` cleanup.
-- Container archive rows (`<slug> (N files)`); MIT notice and vendored-source notes.
+- Container archive rows (`<slug> (N files)`) plus additive per-file `download_files`
+  rows, searchable with `archive --files`.
+- CI test matrix: Windows, Linux and macOS.
 
 ## Next
 
-- Real-world browser validation on 20–30 JS/lazy-load/protected image pages.
-- Cross-platform test job (Linux/macOS) for the TUI and CLI.
-- Optional per-file archive rows if container rows prove insufficient in practice.
+- Real-world validation of the optional browser engines on 20–30 JS/lazy-load/protected
+  image pages; keep `auto` (Edge/Chromium) as the default.
+- Per-file archive UI in the TUI if the CLI/DB rows prove useful in practice.
+- Optional per-file archive rows in the Archived tab.
 
 ## Later — deferred
 
@@ -31,13 +35,6 @@ runs one worker process, and uploads the finished files back to the chat.
   SSRF protection, cleanup, privacy/ToS review (especially for NSFW content).
 - Keep the TUI for manual use; the bot is a separate control layer.
 
-### Optional browser engines
-
-- **Moli** as an optional lightweight CDP engine after a measured spike.
-- **Scrapling** or **Camoufox** as opt-in stealth adapters only for hosts that
-  defeat Edge/Chromium.
-
 ### Other
 
-- Per-file archive entries (only if needed beyond the container-row model).
 - More aggressive cache/scheduling work if real workloads show a need.

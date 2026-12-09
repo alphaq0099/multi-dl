@@ -284,3 +284,36 @@ def test_archive_connection_uses_wal_and_busy_timeout(tmp_path):
     with archive._get_connection() as conn:
         assert conn.execute("PRAGMA journal_mode").fetchone()[0].lower() == "wal"
         assert conn.execute("PRAGMA busy_timeout").fetchone()[0] == 15000
+
+
+def test_per_file_archive_rows_are_additive_and_deleted_with_parent(tmp_path):
+    archive = ArchiveManager(tmp_path / "archive.db")
+    page = tmp_path / "page"
+    page.mkdir()
+    first = page / "one.jpg"
+    second = page / "two.jpg"
+    first.write_bytes(b"a" * 10)
+    second.write_bytes(b"b" * 20)
+    entry = ArchiveEntry(
+        url="https://page.example/gallery",
+        file_path=str(page),
+        file_name="gallery (2 files)",
+        backend="anypic-dl",
+        file_size=30,
+        media_type=MediaType.IMAGE,
+        metadata={
+            "downloaded_files": [str(first), str(second)],
+            "downloaded_file_urls": ["https://cdn.example/one.jpg", "https://cdn.example/two.jpg"],
+            "container": True,
+        },
+    )
+    archive.add_entry(entry)
+    assert archive.add_file_entries(entry) == 2
+    rows = archive.list_files(parent_url=entry.url)
+    assert {row["file_name"] for row in rows} == {"one.jpg", "two.jpg"}
+    assert {row["url"] for row in rows} == {
+        "https://cdn.example/one.jpg", "https://cdn.example/two.jpg"}
+    assert archive.get_stats()["file_count"] == 2
+
+    assert archive.delete_by_url(entry.url) is True
+    assert archive.list_files(parent_url=entry.url) == []

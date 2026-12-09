@@ -71,7 +71,7 @@ def test_render_page_returns_disabled_reason_without_import(tmp_path):
     assert candidates == []
     assert error == "browser disabled"
 
-    cfg = Config({"browser": {"enabled": True, "engine": "moli"}}, tmp_path)
+    cfg = Config({"browser": {"enabled": True, "engine": "unknown"}}, tmp_path)
     candidates, error = renderer.render_page("https://example.com", cfg)
     assert candidates == []
     assert "not available" in error

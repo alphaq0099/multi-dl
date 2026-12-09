@@ -709,3 +709,51 @@ async def test_all_skipped_page_is_recorded_in_archive(tmp_path):
     assert report.skipped_count == 1
     assert queue.get_item(item.id).status == TaskStatus.SKIPPED
     assert archive.get_by_url(item.url, "anypic-dl") is not None
+
+
+@pytest.mark.asyncio
+async def test_dispatcher_records_per_file_archive_rows(tmp_path):
+    queue = QueueManager(tmp_path / "queue.json")
+    item = queue.add("https://page.example/gallery", backend="anypic-dl")
+    archive = ArchiveManager(tmp_path / "archive.db")
+    first = tmp_path / "one.jpg"
+    second = tmp_path / "two.jpg"
+    first.write_bytes(b"a" * 10)
+    second.write_bytes(b"b" * 20)
+
+    config = MagicMock()
+    config.download_dir = tmp_path / "downloads"
+    config.archive_db_path = tmp_path / "archive.db"
+    config.archive_enabled = True
+    config.get_engine_limit.return_value = 1
+    config.get_max_per_domain.return_value = 999
+    config.get.side_effect = lambda section, key, default=None: {
+        ("archive", "enabled"): True,
+        ("archive", "dedup_by_url"): True,
+        ("general", "organize_by_backend"): False,
+        ("general", "organize_by_site"): False,
+    }.get((section, key), default)
+
+    class Backend:
+        name = "anypic-dl"
+
+        async def download(self, task, progress_callback=None):
+            return ArchiveEntry(
+                url=task.url, file_path=str(tmp_path), file_name="gallery (2 files)",
+                backend=self.name, file_size=30,
+                metadata={
+                    "downloaded_files": [str(first), str(second)],
+                    "downloaded_file_urls": ["https://cdn.example/one.jpg",
+                                             "https://cdn.example/two.jpg"],
+                    "container": True,
+                },
+            )
+
+    router = MagicMock()
+    router.route.return_value = Backend()
+    dispatcher = QueueDispatcher(config, queue, archive, router)
+    report = await dispatcher.run(concurrency=1, quiet=True)
+
+    assert report.succeeded_count == 1
+    rows = archive.list_files(parent_url=item.url)
+    assert {row["file_name"] for row in rows} == {"one.jpg", "two.jpg"}

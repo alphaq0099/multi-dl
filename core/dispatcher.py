@@ -252,6 +252,13 @@ class QueueDispatcher:
                     if callable(defer):
                         await run_blocking(defer, entry)
                     raise DownloadFailedError('File saved, but download history could not be written; check archive access.') from exc
+                add_files = getattr(self.archive, "add_file_entries", None)
+                if callable(add_files):
+                    try:
+                        await run_blocking(add_files, entry)
+                    except Exception as exc:
+                        logger.warning("Could not record per-file archive rows for %s: %s",
+                                       item.url, exc)
 
             await run_blocking(self.queue_manager.mark_status, item.id, TaskStatus.COMPLETED)
             multi_bar.finish_slot(slot_id, clean_display_path, status_type="completed")

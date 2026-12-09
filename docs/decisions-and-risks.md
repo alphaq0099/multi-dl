@@ -95,10 +95,13 @@ plus three narrow follow-ups from the verification pass.
   HTML parsing is capped by `max_html_bytes`, and failed downloads delete their
   `.part` file. Embedded runs gate pipeline prints on `quiet` instead of
   replacing the global anypic console; no-image failures now include the tier
-  and last notes. Telegram bot/VPS work is recorded in `ROADMAP.md` for later.
-  Deferred:
-  Moli/Scrapling/Camoufox adapters, homepage/video routing heuristics, and per-file
-  archive rows.
+  and last notes. Optional `browser.engine` values `moli`, `camoufox` and
+  `scrapling` are opt-in (default remains Edge/Chromium); `download_files`
+  child rows are additive and `archive --files` exposes them. CI now tests
+  Windows, Linux and macOS. Telegram bot/VPS work is recorded in `ROADMAP.md`
+  for later. Deferred:
+  homepage/video routing heuristics beyond site roots, and live validation of the
+  optional Moli/Camoufox/Scrapling engines.
 - **GUI handler I/O.** Add/remove/retry/clear/start handlers and the busy-branch enqueue
   now use `run_blocking`; remove errors are surfaced. Stats/archive renders still read
   synchronously (deferred).

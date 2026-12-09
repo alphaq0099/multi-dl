@@ -190,6 +190,7 @@ class ConfigManager:
             "browser_timeout": 45000,
             "browser_scroll_steps": 12,
             "browser_scroll_wait": 350,
+            "claim_homepages": False,
             "handle_unknown_pages": True,
             "config_file": "configs/anypic-dl.json",
         },

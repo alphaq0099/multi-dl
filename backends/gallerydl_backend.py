@@ -698,7 +698,10 @@ class GalleryDlBackend(BaseBackend):
         self.pre_initialize()
         try:
             extractor = gallery_dl.extractor.find(url)
-            return extractor is not None
+            # Directlink only means "this URL is an image"; the generic image
+            # engine owns bare image links (original-resolution fetch).
+            return (extractor is not None
+                    and extractor.__class__.__name__ != "DirectlinkExtractor")
         except Exception:
             return False
 

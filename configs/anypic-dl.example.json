@@ -26,5 +26,7 @@
   "browser_channel": "auto",
   "// Playwright scroll timing for lazy-loaded pages (steps / milliseconds)": "",
   "browser_scroll_steps": 12,
-  "browser_scroll_wait": 350
+  "browser_scroll_wait": 350,
+  "// Site roots (/) go to yt-dlp unless this is true": "",
+  "claim_homepages": false
 }

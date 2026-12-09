@@ -69,6 +69,23 @@ def test_can_handle_claims_only_unowned_urls():
     assert backend.can_handle("tg://resolve?domain=x") is False
     assert backend.can_handle("ftp://files.example/x") is False
 
+    # Site roots are opt-in; default false sends them to yt-dlp.
+    with patch("gallery_dl.extractor.find", return_value=None), \
+         patch("backends.ytdlp_backend.YtDlpBackend.can_handle", return_value=False):
+        assert backend.can_handle("https://some-random-blog.example/") is False
+        backend.config["claim_homepages"] = True
+        assert backend.can_handle("https://some-random-blog.example/") is True
+
+
+def test_can_handle_claims_direct_images_even_with_gallery_directlink():
+    class DirectlinkExtractor:
+        pass
+
+    backend = make_backend(Path("/tmp"))
+    with patch("gallery_dl.extractor.find", return_value=DirectlinkExtractor()), \
+         patch("backends.ytdlp_backend.YtDlpBackend.can_handle", return_value=False):
+        assert backend.can_handle("https://cdn.examplexyz.test/img/pic.jpg") is True
+
 
 def test_router_registers_anypic_last():
     from core.router import URLRouter

@@ -78,6 +78,33 @@ def test_detect_backend_name_direct_image_without_gallery_extractor(monkeypatch)
     assert URLRouter.detect_backend_name("https://cdn.examplexyz.test/img/pic.jpg") == "anypic-dl"
 
 
+def test_detect_backend_name_homepages_default_to_ytdlp(monkeypatch):
+    monkeypatch.setattr(URLRouter, "_cached_claim_homepages", False)
+    for url in ("https://some-random-blog.example/",
+                "https://some-random-blog.example/index.html"):
+        assert URLRouter.detect_backend_name(url) == "yt-dlp"
+
+    monkeypatch.setattr(URLRouter, "_cached_claim_homepages", True)
+    assert URLRouter.detect_backend_name("https://some-random-blog.example/") == "anypic-dl"
+
+
+def test_router_route_homepage_prefers_ytdlp(monkeypatch):
+    monkeypatch.setattr(URLRouter, "_cached_claim_homepages", False)
+    yt = object()
+    router = URLRouter({"yt-dlp": yt})
+    assert router.route("https://some-random-blog.example/") is yt
+
+
+def test_direct_image_with_gallery_directlink_routes_to_anypic(monkeypatch):
+    import gallery_dl.extractor as gdl_ext
+
+    class DirectlinkExtractor:
+        pass
+
+    monkeypatch.setattr(gdl_ext, "find", lambda url: DirectlinkExtractor())
+    assert URLRouter.detect_backend_name("https://cdn.examplexyz.test/img/pic.jpg") == "anypic-dl"
+
+
 # ---------------------------------------------------------------------------
 # 2. QueueManager Core & Engine Constraint Tests
 # ---------------------------------------------------------------------------
@@ -629,3 +656,15 @@ async def test_view_only_link_does_not_fail_over(tmp_path):
     assert report.failed_count == 1
     assert calls == []
     assert "view-only" in (queue.get_item(item.id).error_message or "")
+
+
+def test_gallery_dl_does_not_claim_direct_images(monkeypatch):
+    import gallery_dl.extractor as gdl_ext
+    from backends.gallerydl_backend import GalleryDlBackend
+
+    class DirectlinkExtractor:
+        pass
+
+    monkeypatch.setattr(gdl_ext, "find", lambda url: DirectlinkExtractor())
+    backend = GalleryDlBackend({"config_file": "nonexistent.json"})
+    assert backend.can_handle("https://cdn.examplexyz.test/img/pic.jpg") is False

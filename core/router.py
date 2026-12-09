@@ -208,7 +208,6 @@ class URLRouter:
         parsed = urlparse(url)
         domain = (parsed.netloc or "").lower().split(":")[0]
         url_lower = url.lower()
-
         # Tier 1 direct match
         if domain in cls.DOMAIN_MAP:
             return cls.DOMAIN_MAP[domain]
@@ -252,8 +251,6 @@ class URLRouter:
             g_ext = gallery_dl.extractor.find(url)
             if g_ext and g_ext.__class__.__name__ != "DirectlinkExtractor":
                 return "gallery-dl"
-            elif g_ext and any(path_lower.endswith(i_ext) for i_ext in (".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp")):
-                return "gallery-dl"
         except Exception:
             pass
 
@@ -281,10 +278,33 @@ class URLRouter:
 
         # Truly unknown pages: anypic-dl probes for original-resolution images
         # (config-gated; set anypic_dl.handle_unknown_pages=false to restore
-        # the old yt-dlp generic fallback).
+        # the old yt-dlp generic fallback). A bare homepage is not an image
+        # page: send it to yt-dlp's generic extractor instead, unless the user
+        # explicitly opted into anypic for homepages.
+        if cls.is_landing_url(url) and not cls._claim_homepages():
+            return "yt-dlp"
         return cls._unknown_url_engine()
 
+    @staticmethod
+    def is_landing_url(url: str) -> bool:
+        """True for site roots (``/``, empty path, or index pages)."""
+        path = (urlparse(url).path or "").rstrip("/").lower()
+        return path in ("", "/index.html", "/index.htm")
+
     _cached_unknown_engine: Optional[str] = None
+    _cached_claim_homepages: Optional[bool] = None
+
+    @classmethod
+    def _claim_homepages(cls) -> bool:
+        """Resolves (once per process) whether anypic may claim site roots."""
+        if cls._cached_claim_homepages is None:
+            try:
+                from core.config import ConfigManager
+                cls._cached_claim_homepages = bool(
+                    ConfigManager().get("anypic_dl", "claim_homepages", False))
+            except Exception:
+                cls._cached_claim_homepages = False
+        return cls._cached_claim_homepages
 
     @classmethod
     def _unknown_url_engine(cls) -> str:

@@ -82,7 +82,11 @@ plus three narrow follow-ups from the verification pass.
   survives two concurrent engine slots. Multi-file pages get a readable
   `"<slug> (N files)"` archive name plus `container`/`file_count` metadata. The
   vendored tree now records its origin/patches in `anypic/VENDORED.md` and carries
-  the upstream MIT notice in `anypic/LICENSE`. Deferred:
+  the upstream MIT notice in `anypic/LICENSE`. Routing: bare homepages go to
+  yt-dlp unless `anypic_dl.claim_homepages` is true; `GalleryDlBackend` no longer
+  claims gallery-dl's bare `DirectlinkExtractor`, so direct image links reach
+  anypic consistently. Tests cover homepage routing, `claim_homepages`, and
+  Directlink ownership. Deferred:
   Moli/Scrapling/Camoufox adapters, homepage/video routing heuristics, and per-file
   archive rows.
 - **GUI handler I/O.** Add/remove/retry/clear/start handlers and the busy-branch enqueue

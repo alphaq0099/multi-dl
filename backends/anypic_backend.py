@@ -76,13 +76,17 @@ class AnyPicBackend(BaseBackend):
             return False
 
         from core.router import URLRouter
+        if URLRouter.is_landing_url(url) and not bool(
+                self.config.get("claim_homepages", False)):
+            return False
         for mapped in URLRouter.DOMAIN_MAP:
             if domain == mapped or domain.endswith("." + mapped):
                 return False
 
         try:
             import gallery_dl.extractor
-            if gallery_dl.extractor.find(url) is not None:
+            extractor = gallery_dl.extractor.find(url)
+            if extractor is not None and extractor.__class__.__name__ != "DirectlinkExtractor":
                 return False
         except Exception:
             pass

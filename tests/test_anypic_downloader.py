@@ -196,3 +196,62 @@ def test_resolve_groups_does_not_submit_when_cancelled():
     groups = {"a": [ImageCandidate(url="https://example.com/a.jpg")]}
     assert _resolve_groups(groups, resolver, "https://example.com", workers=2) == []
     assert resolver.calls == []
+
+
+def test_resolver_probe_uses_ranged_headers_without_head(tmp_path):
+    import io
+    from PIL import Image
+    from anypic.config import Config
+    from anypic.resolver import Resolver
+
+    buf = io.BytesIO()
+    Image.new("RGB", (900, 700), (10, 20, 30)).save(buf, format="JPEG")
+    body = buf.getvalue()
+
+    class ProbeFetcher:
+        cancel_event = None
+
+        def __init__(self):
+            self.heads = 0
+
+        def fetch_probe(self, url, referer=None, max_bytes=131072):
+            return body, {
+                "content-type": "image/jpeg",
+                "content-range": f"bytes 0-{len(body) - 1}/1234567",
+            }, 206
+
+        def head(self, *args, **kwargs):
+            self.heads += 1
+            raise AssertionError("HEAD must not be used for image probes")
+
+    fetcher = ProbeFetcher()
+    info = Resolver(Config({}, tmp_path), fetcher).probe("https://cdn.example/pic.jpg")
+    assert info.ok is True
+    assert (info.width, info.height) == (900, 700)
+    assert info.content_type == "image/jpeg"
+    assert info.length == 1234567
+    assert fetcher.heads == 0
+
+
+def test_download_file_removes_partial_file_on_transport_error(tmp_path):
+    from types import SimpleNamespace
+
+    from anypic.httpclient import Fetcher
+
+    class FakeResponse:
+        status_code = 200
+
+        def iter_content(self, size):
+            yield b"first"
+            raise RuntimeError("connection reset")
+
+        def close(self):
+            pass
+
+    fetcher = Fetcher.__new__(Fetcher)
+    fetcher.cfg = SimpleNamespace(max_bytes=1024)
+    fetcher.get = lambda *a, **k: FakeResponse()
+
+    with pytest.raises(RuntimeError, match="connection reset"):
+        fetcher.download_file("https://example.com/a.jpg", tmp_path / "a.jpg")
+    assert not (tmp_path / "a.jpg.part").exists()

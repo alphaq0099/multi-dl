@@ -206,11 +206,13 @@ class Fetcher:
                 log.debug("[%s] HEAD %s failed: %s", engine, url, e)
         return None
 
-    def fetch_bytes(self, url: str, referer: str | None = None, max_bytes: int = 131_072) -> bytes:
-        """Fetch (at most) max_bytes of a body via a Range request, for probing.
+    def fetch_probe(
+        self, url: str, referer: str | None = None, max_bytes: int = 131_072,
+    ) -> tuple[bytes, dict[str, str], int]:
+        """Fetch the first ``max_bytes`` of *url* plus its response headers.
 
-        Servers that ignore Range will simply have the connection closed early.
-        AVIF is excluded from Accept so CDNs serve formats Pillow can measure.
+        The same ranged GET provides Content-Type and Content-Range, so callers
+        do not need a second HEAD request just to classify/probe an image.
         """
         resp = self.get(
             url, referer=referer, stream=True,
@@ -227,9 +229,19 @@ class Fetcher:
                 buf.extend(chunk)
                 if len(buf) >= max_bytes:
                     break
-            return bytes(buf[:max_bytes])
+            headers = {str(k).lower(): str(v) for k, v in resp.headers.items()}
+            return bytes(buf[:max_bytes]), headers, resp.status_code
         finally:
             resp.close()
+
+    def fetch_bytes(self, url: str, referer: str | None = None, max_bytes: int = 131_072) -> bytes:
+        """Fetch (at most) max_bytes of a body via a Range request, for probing.
+
+        Servers that ignore Range will simply have the connection closed early.
+        AVIF is excluded from Accept so CDNs serve formats Pillow can measure.
+        """
+        data, _headers, _status = self.fetch_probe(url, referer=referer, max_bytes=max_bytes)
+        return data
 
     def download_file(
         self, url: str, dest: Path, referer: str | None = None, max_bytes: int | None = None,
@@ -272,12 +284,13 @@ class Fetcher:
                     fh.write(chunk)
                     if on_progress:
                         on_progress(len(chunk))
-        except FetchError:
-            if cancel_event is not None and cancel_event.is_set():
-                try:
-                    part.unlink(missing_ok=True)
-                except OSError:
-                    pass
+        except Exception:
+            # No resume support in anypic: never leave a stale .part behind,
+            # whether the failure was cancellation or a transport error.
+            try:
+                part.unlink(missing_ok=True)
+            except OSError:
+                pass
             raise
         finally:
             resp.close()

@@ -181,6 +181,7 @@ def test_config_bridge_forces_gallery_dl_off(tmp_path):
     assert cfg.browser["engine"] == "auto"
     assert cfg.browser["channel"] == "auto"
     assert cfg.get("verify_file_exists") is True
+    assert cfg.get("quiet") is True
     assert str(cfg.data_dir).endswith("data\\anypic") or str(cfg.data_dir).endswith("data/anypic")
 
 

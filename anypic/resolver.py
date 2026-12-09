@@ -55,6 +55,20 @@ def _guess_content_type(data: bytes, fmt: str | None) -> str:
     return ""
 
 
+def _total_length(headers: dict[str, str], status: int) -> int:
+    """Content total from Content-Range, or Content-Length on a full 200 body."""
+    content_range = headers.get("content-range", "")
+    if "/" in content_range:
+        tail = content_range.rsplit("/", 1)[-1].strip()
+        if tail.isdigit():
+            return int(tail)
+    if status != 206:
+        content_length = headers.get("content-length", "").strip()
+        if content_length.isdigit():
+            return int(content_length)
+    return 0
+
+
 class Resolver:
     def __init__(self, cfg: Config, fetcher: Fetcher):
         self.cfg = cfg
@@ -63,20 +77,20 @@ class Resolver:
     # ------------------------------------------------------------------ probing
     def probe(self, url: str, referer: str | None = None) -> ProbeInfo:
         info = ProbeInfo(url=url)
+        fetch_probe = getattr(self.fetcher, "fetch_probe", None)
         try:
-            data = self.fetcher.fetch_bytes(url, referer=referer, max_bytes=PROBE_BYTES)
+            if callable(fetch_probe):
+                data, headers, status = fetch_probe(
+                    url, referer=referer, max_bytes=PROBE_BYTES)
+            else:  # lightweight test doubles only expose fetch_bytes
+                data = self.fetcher.fetch_bytes(url, referer=referer, max_bytes=PROBE_BYTES)
+                headers, status = {}, 200
         except FetchError as e:
             info.note = str(e)
             return info
 
-        ctype = ""
-        try:
-            head = self.fetcher.head(url, referer=referer)
-            if head is not None:
-                info.length = int(head.headers.get("Content-Length") or 0)
-                ctype = (head.headers.get("Content-Type") or "").lower()
-        except Exception:  # noqa: BLE001
-            pass
+        ctype = headers.get("content-type", "").lower()
+        info.length = _total_length(headers, status)
 
         w, h, fmt = _sniff(data)
         info.width, info.height = w, h

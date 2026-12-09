@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import logging
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import nullcontext
 
 from rich.progress import (Progress, SpinnerColumn, BarColumn, TextColumn,
                            TimeElapsedColumn, TransferSpeedColumn)
@@ -52,10 +53,13 @@ def _resolve_groups(groups: dict[str, list[ImageCandidate]], resolver: Resolver,
                     referer: str, workers: int, cfg: Config | None = None):
     resolved = []
     hook = cfg.get("progress_hook") if cfg is not None else None
-    with Progress(SpinnerColumn(), TextColumn("[progress.description]{task.description}"),
-                  BarColumn(), TextColumn("{task.completed}/{task.total}"),
-                  TimeElapsedColumn(), console=_report.console, transient=True) as prog:
-        task = prog.add_task("Probing originals…", total=len(groups))
+    quiet = bool(cfg.get("quiet")) if cfg is not None else False
+    progress_ctx = nullcontext(None) if quiet else Progress(
+        SpinnerColumn(), TextColumn("[progress.description]{task.description}"),
+        BarColumn(), TextColumn("{task.completed}/{task.total}"),
+        TimeElapsedColumn(), console=_report.console, transient=True)
+    with progress_ctx as prog:
+        task = prog.add_task("Probing originals…", total=len(groups)) if prog else None
         with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
             futures = {}
             cancel_event = getattr(getattr(resolver, "fetcher", None), "cancel_event", None)
@@ -68,7 +72,8 @@ def _resolve_groups(groups: dict[str, list[ImageCandidate]], resolver: Resolver,
                     resolved.append(fut.result())
                 except Exception as e:  # noqa: BLE001
                     log.debug("resolve failed for %s: %s", futures[fut], e)
-                prog.advance(task, 1)
+                if prog is not None:
+                    prog.advance(task, 1)
                 if hook:
                     try:
                         hook(len(resolved), len(groups))
@@ -140,10 +145,13 @@ def _process_candidates(url: str, tier: str, candidates: list[ImageCandidate], c
 
     # per-file bars (with Content-Length totals) appear under an overall bar
     # whose speed is measured on actual bytes transferred
-    with Progress(SpinnerColumn(), TextColumn("[progress.description]{task.description}"),
-                  BarColumn(bar_width=None), TransferSpeedColumn(), TimeElapsedColumn(),
-                  console=_report.console, transient=True) as prog:
-        task = prog.add_task(f"Downloading {len(probes)} file(s)…", total=None)
+    quiet = bool(cfg.get("quiet"))
+    progress_ctx = nullcontext(None) if quiet else Progress(
+        SpinnerColumn(), TextColumn("[progress.description]{task.description}"),
+        BarColumn(bar_width=None), TransferSpeedColumn(), TimeElapsedColumn(),
+        console=_report.console, transient=True)
+    with progress_ctx as prog:
+        task = prog.add_task(f"Downloading {len(probes)} file(s)…", total=None) if prog else None
         result.results.extend(
             downloader.download_many(url, probes, task_id=task, progress=prog, sub_dir=sub_dir))
     return result
@@ -196,8 +204,13 @@ def process_url(
         try:
             resp = fetcher.get(url)
             if resp.status_code < 400 and "html" in (resp.headers.get("Content-Type") or "html").lower():
+                html = resp.text
+                max_html = int(cfg.get("max_html_bytes", 5_000_000) or 0)
+                if max_html and len(html) > max_html:
+                    html = html[:max_html]
+                    result.notes.append(f"html truncated to {max_html} bytes")
                 candidates = _clean_candidates(
-                    extract.extract_candidates(url, resp.text), cfg)
+                    extract.extract_candidates(url, html), cfg)
                 static_ok = True
             elif resp.status_code < 400 and direct:
                 # HEAD lied but the body is an image after all

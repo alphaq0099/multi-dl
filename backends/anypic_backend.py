@@ -118,12 +118,13 @@ class AnyPicBackend(BaseBackend):
             # The dispatcher already nests us under downloads/anypic-dl/<host>/;
             # the engine's own domain layer would duplicate it.
             "layout": "flat",
+            "quiet": True,
         }
         passthrough = (
             "min_width", "min_height", "relaxed_min", "relaxed_keep",
             "max_images_per_page", "best_only", "workers", "timeout",
             "retries", "max_candidates", "max_bytes", "include_svg",
-            "dedup", "user_agent", "proxy", "verify_file_exists",
+            "dedup", "user_agent", "proxy", "verify_file_exists", "max_html_bytes",
         )
         for key in passthrough:
             value = self.config.get(key)

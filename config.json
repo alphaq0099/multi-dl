@@ -126,6 +126,7 @@
         "browser_timeout": 45000,
         "browser_scroll_steps": 12,
         "browser_scroll_wait": 350,
-        "claim_homepages": false
+        "claim_homepages": false,
+        "max_html_bytes": 5000000
     }
 }

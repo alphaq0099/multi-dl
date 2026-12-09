@@ -30,6 +30,8 @@ DEFAULTS: dict[str, Any] = {
     "retries": 3,
     "max_candidates": 3,        # URLs probed per image group
     "max_bytes": 268435456,     # 256 MB safety cap per file
+    "max_html_bytes": 5_000_000,  # stop parsing pathological pages
+    "quiet": False,             # embedders set True to skip Rich progress
     "include_svg": False,
     "dedup": True,
     "user_agent": (

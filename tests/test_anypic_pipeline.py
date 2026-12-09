@@ -84,15 +84,17 @@ def _make_jpeg(width=600, height=600) -> bytes:
     return buf.getvalue()
 
 
-def _make_cfg(tmp_path):
-    return anypic_load_config(overrides={
+def _make_cfg(tmp_path, **extra):
+    overrides = {
         "output_dir": str(tmp_path / "downloads"),
         "data_dir": str(tmp_path / "data"),
         "min_width": 250,
         "min_height": 250,
         "gallery_dl": {"enabled": False},
         "browser": {"enabled": False},
-    }, project_root=tmp_path)
+    }
+    overrides.update(extra)
+    return anypic_load_config(overrides=overrides, project_root=tmp_path)
 
 
 HTML = """
@@ -144,3 +146,17 @@ def test_process_url_survives_unreachable_page(tmp_path):
         Resolver(cfg, DeadFetcher()), use_gallery_dl=False, allow_browser=False)
     assert result.downloaded == []
     assert result.notes  # failure reasons recorded
+
+
+def test_process_url_quiet_mode_skips_rich_progress(tmp_path):
+    cfg = _make_cfg(tmp_path, quiet=True)
+    fetcher = StubFetcher(HTML, _make_jpeg())
+    downloader = StubDownloader()
+    from anypic.resolver import Resolver
+    resolver = Resolver(cfg, fetcher)
+    result = process_url(
+        "https://www.examplehost.test/gallery/becky-page.shtml",
+        cfg, fetcher, downloader, resolver,
+        use_gallery_dl=False, allow_browser=False)
+    assert result.tier == "static"
+    assert result.downloaded

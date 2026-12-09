@@ -28,5 +28,7 @@
   "browser_scroll_steps": 12,
   "browser_scroll_wait": 350,
   "// Site roots (/) go to yt-dlp unless this is true": "",
-  "claim_homepages": false
+  "claim_homepages": false,
+  "// Stop parsing HTML beyond this many bytes (safety cap)": "",
+  "max_html_bytes": 5000000
 }

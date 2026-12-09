@@ -184,6 +184,7 @@ class ConfigManager:
             "retries": 3,
             "dedup": True,
             "verify_file_exists": True,
+            "max_html_bytes": 5000000,
             "browser_enabled": True,
             "browser_engine": "auto",
             "browser_channel": "auto",

@@ -12,6 +12,9 @@ engine. The upstream release is **1.1.0**; the vendored package reports
 - Config isolation (`load_config(read_config=False)`) and portable gallery-dl
   paths.
 - WAL + busy timeout for the state DB and stale-file verification.
+- Ranged GET probing uses the response headers instead of a second HEAD request;
+  `quiet` skips Rich progress in embedded mode; HTML parsing is capped by
+  `max_html_bytes`; failed downloads remove their `.part` file.
 
 Keep these patches in sync when updating the upstream copy. The upstream
 license is MIT; see `LICENSE` in this directory.

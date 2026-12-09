@@ -89,7 +89,11 @@ plus three narrow follow-ups from the verification pass.
   yt-dlp unless `anypic_dl.claim_homepages` is true; `GalleryDlBackend` no longer
   claims gallery-dl's bare `DirectlinkExtractor`, so direct image links reach
   anypic consistently. Tests cover homepage routing, `claim_homepages`,
-  Directlink ownership, all-skipped recording, and multi-file entries. Deferred:
+  Directlink ownership, all-skipped recording, and multi-file entries. Probing
+  now reuses the ranged GET's headers instead of a second HEAD request (roughly
+  halving probe requests); embedded runs set `quiet` to skip Rich progress,
+  HTML parsing is capped by `max_html_bytes`, and failed downloads delete their
+  `.part` file. Deferred:
   Moli/Scrapling/Camoufox adapters, homepage/video routing heuristics, and per-file
   archive rows.
 - **GUI handler I/O.** Add/remove/retry/clear/start handlers and the busy-branch enqueue

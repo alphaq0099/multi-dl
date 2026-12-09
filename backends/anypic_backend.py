@@ -119,7 +119,7 @@ class AnyPicBackend(BaseBackend):
             "min_width", "min_height", "relaxed_min", "relaxed_keep",
             "max_images_per_page", "best_only", "workers", "timeout",
             "retries", "max_candidates", "max_bytes", "include_svg",
-            "dedup", "user_agent", "proxy",
+            "dedup", "user_agent", "proxy", "verify_file_exists",
         )
         for key in passthrough:
             value = self.config.get(key)
@@ -138,9 +138,18 @@ class AnyPicBackend(BaseBackend):
             browser_enabled = str(browser_enabled).lower() not in ("false", "0", "no", "off")
         overrides["browser"] = {
             "enabled": bool(browser_enabled),
+            "engine": self.config.get("browser_engine", "auto"),
+            "channel": self.config.get("browser_channel", "auto"),
             "timeout": self.config.get("browser_timeout", 45_000),
+            "scroll_steps": self.config.get("browser_scroll_steps", 12),
+            "scroll_wait": self.config.get("browser_scroll_wait", 350),
         }
-        return _anypic_load_config(overrides=overrides)
+        return _anypic_load_config(
+            project_root=Path(__file__).resolve().parent.parent,
+            overrides=overrides,
+            read_config=False,
+            write_defaults=False,
+        )
 
     def _make_progress_hooks(self, progress_callback):
         """Maps engine events into MULTI_DOWNLOADER DownloadProgress updates.
@@ -300,7 +309,7 @@ class AnyPicBackend(BaseBackend):
             file_name = primary.name
             file_path = str(primary.resolve())
         elif downloaded_files:
-            file_name = directory.name
+            file_name = f"{directory.name} ({len(downloaded_files)} files)"
             file_path = str(directory.resolve())
         else:
             file_name = directory.name
@@ -340,5 +349,6 @@ class AnyPicBackend(BaseBackend):
                 "all_skipped": all_skipped,
                 "file_count": len(downloaded_files),
                 "skipped_count": len(skipped),
+                "container": len(downloaded_files) > 1,
             },
         )

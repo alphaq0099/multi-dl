@@ -2,6 +2,7 @@
 
 import asyncio
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -1028,6 +1029,129 @@ async def test_settings_sticky_footer_dirty_revert_and_save(tmp_path):
         assert await _wait_until(lambda: app.config.get("general", "concurrent_downloads") == 5)
         assert await _wait_until(lambda: str(dirty.content) == "")
         assert save.disabled is True
+
+
+@pytest.mark.asyncio
+async def test_settings_update_button_runs_updater_without_blocking_ui(
+        tmp_path, monkeypatch):
+    started = threading.Event()
+    release = threading.Event()
+    instances = []
+
+    class FakeUpdater:
+        def __init__(self, config):
+            self.config = config
+            instances.append(self)
+
+        def update_all(self):
+            started.set()
+            assert release.wait(5)
+            return {"yt-dlp": True, "gallery-dl": True}
+
+    monkeypatch.setattr("tui.app.EngineUpdater", FakeUpdater)
+    app, _queue = make_app(tmp_path)
+    async with app.run_test(size=(120, 32), notifications=True) as pilot:
+        await pilot.pause()
+        app.action_activate("tab-settings")
+        await pilot.pause()
+        button = app.query_one("#btn-engine-update", Button)
+        assert button.label.plain == "Update engines"
+        button.scroll_visible(animate=False)
+        await pilot.pause()
+        await pilot.click(button)
+        assert await _wait_until(started.is_set)
+        await pilot.pause()
+        assert app._engine_update_running is True
+        assert button.disabled is True
+        assert button.label.plain == "Updating…"
+        assert instances[0].config is app.config
+
+        # A second request while running is ignored and the UI still responds.
+        app.action_update_engines()
+        await app._tick()
+        await pilot.pause()
+        assert len(instances) == 1
+
+        release.set()
+        assert await _wait_until(lambda: not app._engine_update_running)
+        await pilot.pause()
+        assert button.disabled is False
+        assert button.label.plain == "Update engines"
+        message = next(iter(app._notifications)).message
+        assert "all 2 engines OK" in message
+
+
+@pytest.mark.asyncio
+async def test_engine_update_reports_failed_engines(tmp_path, monkeypatch):
+    class FakeUpdater:
+        def __init__(self, config):
+            pass
+
+        def update_all(self):
+            return {"yt-dlp": True, "gallery-dl": False, "terabox-dl": False}
+
+    monkeypatch.setattr("tui.app.EngineUpdater", FakeUpdater)
+    app, _queue = make_app(tmp_path)
+    async with app.run_test(size=(120, 32), notifications=True) as pilot:
+        await pilot.pause()
+        app.action_update_engines()
+        assert await _wait_until(lambda: not app._engine_update_running)
+        await pilot.pause()
+        button = app.query_one("#btn-engine-update", Button)
+        assert button.disabled is False
+        assert button.label.plain == "Update engines"
+        message = next(iter(app._notifications)).message
+        assert "1/3 engines OK" in message
+        assert "gallery-dl" in message
+        assert "terabox-dl" in message
+
+
+@pytest.mark.asyncio
+async def test_engine_update_error_restores_button_and_notifies(
+        tmp_path, monkeypatch):
+    class ExplodingUpdater:
+        def __init__(self, config):
+            pass
+
+        def update_all(self):
+            raise RuntimeError("network down")
+
+    monkeypatch.setattr("tui.app.EngineUpdater", ExplodingUpdater)
+    app, _queue = make_app(tmp_path)
+    async with app.run_test(size=(120, 32), notifications=True) as pilot:
+        await pilot.pause()
+        app.action_update_engines()
+        assert await _wait_until(lambda: not app._engine_update_running)
+        await pilot.pause()
+        button = app.query_one("#btn-engine-update", Button)
+        assert button.disabled is False
+        assert button.label.plain == "Update engines"
+        message = next(iter(app._notifications)).message
+        assert "Engine update failed: network down" in message
+
+
+@pytest.mark.asyncio
+async def test_engine_update_is_skipped_in_demo_mode(monkeypatch):
+    calls = []
+
+    class FakeUpdater:
+        def __init__(self, config):
+            calls.append(config)
+
+        def update_all(self):
+            calls.append("run")
+            return {}
+
+    monkeypatch.setattr("tui.app.EngineUpdater", FakeUpdater)
+    app = MultiDlTui(demo=True)
+    async with app.run_test(size=(120, 32), notifications=True) as pilot:
+        await pilot.pause()
+        app.action_update_engines()
+        await pilot.pause()
+        assert app._engine_update_running is False
+        message = next(iter(app._notifications)).message
+        assert "demo mode" in message
+    assert calls == []
 
 
 @pytest.mark.asyncio

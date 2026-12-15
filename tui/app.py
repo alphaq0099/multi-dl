@@ -70,6 +70,7 @@ from core.models import QueueItem, TaskStatus
 from core.queue_manager import QueueManager
 from core.router import URLRouter
 from core.saved_links import append_save, list_saves, read_save
+from core.updater import EngineUpdater
 from core.url_guard import check_url
 from core.url_unwrap import unwrap_media_url
 from core.workers import run_blocking
@@ -847,6 +848,7 @@ class MultiDlTui(App[None]):
         self._saved_stderr = None
         self._stdout_capture: Optional[_TuiLogStream] = None
         self._stderr_capture: Optional[_TuiLogStream] = None
+        self._engine_update_running = False
 
     # ------------------------------------------------------------- layout
 
@@ -1049,6 +1051,9 @@ class MultiDlTui(App[None]):
                     with Horizontal(classes="settings-row"):
                         yield Label("Engine settings")
                         yield Button("Open…", id="btn-engine-settings")
+                    with Horizontal(classes="settings-row"):
+                        yield Label("Engine updates")
+                        yield Button("Update engines", id="btn-engine-update")
                 yield Static("Secrets stay masked; auth/API keys are managed by the CLI wizard.",
                              classes="hint")
             with Horizontal(classes="actions settings-footer"):
@@ -1700,6 +1705,8 @@ class MultiDlTui(App[None]):
                 self.query_one("#archive-search", Input).value.strip(), reset=True))
         elif button == "btn-engine-settings":
             self.action_engine_settings()
+        elif button == "btn-engine-update":
+            self.action_update_engines()
         elif button == "btn-settings-revert":
             self._revert_settings()
         elif button == "btn-save":
@@ -2041,6 +2048,52 @@ class MultiDlTui(App[None]):
                         severity="error")
             return
         self.notify(f"{engine} concurrency set to {limit}.")
+
+    def action_update_engines(self) -> None:
+        if self._engine_update_running:
+            self.notify("An engine update is already running.",
+                        severity="information", title="Engine update")
+            return
+        if self._demo:
+            self.notify("Engine updates are skipped in demo mode.",
+                        severity="information", title="Engine update")
+            return
+        self._engine_update_running = True
+        self._set_update_button_busy(True)
+        self.notify("Updating download engines in the background — open Logs "
+                    "(Ctrl+L) for details.", title="Engine update")
+        asyncio.create_task(self._run_engine_update())
+
+    def _set_update_button_busy(self, busy: bool) -> None:
+        try:
+            button = self.query_one("#btn-engine-update", Button)
+        except NoMatches:
+            return
+        button.disabled = busy
+        button.label = "Updating…" if busy else "Update engines"
+
+    async def _run_engine_update(self) -> None:
+        try:
+            results = await run_blocking(
+                lambda: EngineUpdater(self.config).update_all())
+        except Exception as exc:
+            self.notify(f"Engine update failed: {exc}",
+                        severity="error", title="Engine update")
+            return
+        finally:
+            self._engine_update_running = False
+            self._set_update_button_busy(False)
+        failed = [name for name, ok in results.items() if not ok]
+        succeeded = len(results) - len(failed)
+        if failed:
+            self.notify(
+                f"Engine update finished: {succeeded}/{len(results)} engines OK; "
+                f"failed: {', '.join(failed)}. See Logs (Ctrl+L) for details.",
+                severity="warning", title="Engine update")
+        else:
+            self.notify(
+                f"Engine update finished: all {len(results)} engines OK.",
+                title="Engine update")
 
     def _settings_values(self) -> Dict[str, Any]:
         proxy = self.query_one("#set-proxy", Input).value

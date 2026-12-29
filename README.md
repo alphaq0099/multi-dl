@@ -81,22 +81,30 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1      # Windows (PowerShell)
 # source .venv/bin/activate       # Linux / macOS
 
-# 3. Install dependencies and verify
-pip install -r requirements.txt
-python multi-dl.py --version
+# 3. Install dependencies and register the global `multi-dl` command
+pip install -e .                  # Installs dependencies + `multi-dl` on PATH (core + TUI)
+# pip install -e ".[gui]"         # Optional: include the Flet desktop GUI
+# uv tool install -e .            # Alternative isolated install with uv
+
+# 4. Verify from any directory
+multi-dl --version
 ```
+
+> **Tip:** Editable install (`-e .`) is recommended because `config.json`, `data/`, `configs/`, `downloads/`, and in-app `Update engines` (`pip install --upgrade` / `git pull`) all run directly against this checkout. If you prefer not to install the package, you can still run `python multi-dl.py ...` (or `pip install -r requirements.txt`).
 
 ---
 
 ## 🎮 Usage
+
+Once installed, run `multi-dl` from **any directory** (every command below also works with `python multi-dl.py`).
 
 ### 🖥️ Terminal UI (`multi-dl tui`)
 
 A tabbed Textual interface: **Add Links · Downloads · Queue · Failed · Archived · Settings** (with logs behind `Ctrl+L`).
 
 ```bash
-python multi-dl.py tui          # Launch the TUI
-python multi-dl.py tui --demo   # Preview with fake cards & throw-away state
+multi-dl tui          # Launch the TUI
+multi-dl tui --demo   # Preview with fake cards & throw-away state
 ```
 
 **Highlights**
@@ -136,18 +144,16 @@ python multi-dl.py tui --demo   # Preview with fake cards & throw-away state
 ### ⚡ Direct Downloads (CLI)
 
 ```bash
-python multi-dl.py "https://www.youtube.com/watch?v=dQw4w9WgXcQ"   # Video / audio stream
-python multi-dl.py "https://imgur.com/a/sample_album"              # Image gallery
-python multi-dl.py "https://terabox.com/s/1abcdef..."              # TeraBox share
-python multi-dl.py "https://t.me/channel_name/123"                 # Telegram post/media
-python multi-dl.py "URL_1" "URL_2" "URL_3" -c 4                    # Multiple links, 4 workers
-python multi-dl.py links.txt -c 4                                  # Batch from text file
-python multi-dl.py watch                                           # Clipboard auto-watcher
+multi-dl "https://www.youtube.com/watch?v=dQw4w9WgXcQ"   # Video / audio stream
+multi-dl "https://imgur.com/a/sample_album"              # Image gallery
+multi-dl "https://terabox.com/s/1abcdef..."              # TeraBox share
+multi-dl "https://t.me/channel_name/123"                 # Telegram post/media
+multi-dl "URL_1" "URL_2" "URL_3" -c 4                    # Multiple links, 4 workers
+multi-dl links.txt -c 4                                  # Batch from text file
+multi-dl watch                                           # Clipboard auto-watcher
 ```
 
-> **Windows shortcut:** Run `.\multi-dl "<URL>"` directly without `python multi-dl.py`.
->
-> **Default interface:** `python multi-dl.py default tui` or `python multi-dl.py default cli` sets what bare `multi-dl` launches (stored in `config.json` as `general.default_interface`). Run `python multi-dl.py default` to inspect the current value.
+> **Default interface:** `multi-dl default tui` or `multi-dl default cli` sets what bare `multi-dl` launches (stored in `config.json` as `general.default_interface`). Run `multi-dl default` to inspect the current value.
 
 ### 🪟 Desktop GUI (Flet)
 

@@ -6,6 +6,7 @@ import threading
 from pathlib import Path
 
 import pytest
+from textual import events
 from textual.widgets import (
     Button, ContentSwitcher, DataTable, Input, OptionList, Static, Tab, Tabs,
 )
@@ -429,13 +430,39 @@ async def test_right_click_and_ctrl_v_paste(tmp_path, monkeypatch):
         await pilot.pause()
         area = app.query_one("#link-input", LinkInput)
         area.focus()
-        await pilot.click("#link-input", offset=(3, 2), button=3)
+        right_click = events.MouseDown(
+            area, x=3, y=2, delta_x=0, delta_y=0, button=3,
+            shift=False, meta=False, ctrl=False,
+        )
+        area.post_message(right_click)
         await pilot.pause()
-        assert "https://example.com/paste.jpg" in area.text
+        assert area.text == "https://example.com/paste.jpg\n"
+        assert area.cursor_location == (1, 0)
+        area.post_message(events.MouseDown(
+            area, x=3, y=2, delta_x=0, delta_y=0, button=3,
+            shift=False, meta=False, ctrl=False,
+        ))
+        await pilot.pause()
+        assert area.text == (
+            "https://example.com/paste.jpg\n"
+            "https://example.com/paste.jpg\n"
+        )
+        assert area.cursor_location == (2, 0)
+        # Clipboard text that already ends with a newline shouldn't add a blank line.
+        monkeypatch.setattr("tui.app.get_clipboard_text",
+                            lambda: "https://example.com/with-nl.jpg\n")
+        area.text = ""
+        area.post_message(events.MouseDown(
+            area, x=3, y=2, delta_x=0, delta_y=0, button=3,
+            shift=False, meta=False, ctrl=False,
+        ))
+        await pilot.pause()
+        assert area.text == "https://example.com/with-nl.jpg\n"
+        assert area.cursor_location == (1, 0)
         area.text = ""
         await pilot.press("ctrl+v")
         await pilot.pause()
-        assert "https://example.com/paste.jpg" in area.text
+        assert "https://example.com/with-nl.jpg" in area.text
 
 
 @pytest.mark.asyncio
@@ -993,6 +1020,24 @@ async def test_table_engine_cells_use_engine_colours(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_settings_concurrency_and_min_free_share_row(tmp_path):
+    app, _queue = make_app(tmp_path)
+    async with app.run_test(size=(120, 32)) as pilot:
+        await pilot.pause()
+        app.action_activate("tab-settings")
+        await pilot.pause()
+        for left_id, right_id in (
+            ("#set-concurrency", "#set-min-free"),
+            ("#set-notify", "#set-notify-timeout"),
+            ("#btn-engine-settings", "#btn-engine-update"),
+        ):
+            left = app.query_one(left_id).region
+            right = app.query_one(right_id).region
+            assert left.y < right.bottom and right.y < left.bottom
+            assert left.right <= right.x
+
+
+@pytest.mark.asyncio
 async def test_settings_sticky_footer_dirty_revert_and_save(tmp_path):
     app, _queue = make_app(tmp_path)
     async with app.run_test(size=(120, 32)) as pilot:
@@ -1043,8 +1088,10 @@ async def test_settings_update_button_runs_updater_without_blocking_ui(
             self.config = config
             instances.append(self)
 
-        def update_all(self):
+        def update_all(self, on_progress=None):
             started.set()
+            if on_progress:
+                on_progress("yt-dlp", "Updating: yt-dlp · checking… (1/2)")
             assert release.wait(5)
             return {"yt-dlp": True, "gallery-dl": True}
 
@@ -1065,6 +1112,11 @@ async def test_settings_update_button_runs_updater_without_blocking_ui(
         assert button.disabled is True
         assert button.label.plain == "Updating…"
         assert instances[0].config is app.config
+        assert await _wait_until(
+            lambda: "Updating: yt-dlp · checking… (1/2)" in app._engine_update_status)
+        status_text = str(app.query_one("#status-left", Static).render())
+        assert "Updating: yt-dlp · checking… (1/2)" in status_text
+        assert "Idle" not in status_text
 
         # A second request while running is ignored and the UI still responds.
         app.action_update_engines()
@@ -1077,6 +1129,7 @@ async def test_settings_update_button_runs_updater_without_blocking_ui(
         await pilot.pause()
         assert button.disabled is False
         assert button.label.plain == "Update engines"
+        assert app._engine_update_status == ""
         message = next(iter(app._notifications)).message
         assert "all 2 engines OK" in message
 
@@ -1087,7 +1140,7 @@ async def test_engine_update_reports_failed_engines(tmp_path, monkeypatch):
         def __init__(self, config):
             pass
 
-        def update_all(self):
+        def update_all(self, on_progress=None):
             return {"yt-dlp": True, "gallery-dl": False, "terabox-dl": False}
 
     monkeypatch.setattr("tui.app.EngineUpdater", FakeUpdater)
@@ -1113,7 +1166,7 @@ async def test_engine_update_error_restores_button_and_notifies(
         def __init__(self, config):
             pass
 
-        def update_all(self):
+        def update_all(self, on_progress=None):
             raise RuntimeError("network down")
 
     monkeypatch.setattr("tui.app.EngineUpdater", ExplodingUpdater)
@@ -1131,6 +1184,64 @@ async def test_engine_update_error_restores_button_and_notifies(
 
 
 @pytest.mark.asyncio
+async def test_dynamic_status_bar_formatting(tmp_path):
+    app, _queue = make_app(tmp_path)
+    async with app.run_test(size=(120, 32)):
+        assert str(app._format_status_bar(0, 0, 0, 0)) == "Idle"
+        assert str(app._format_status_bar(0, 1, 5, 0)) == "Idle  ·  1 Queue  ·  5 Failed"
+        assert str(app._format_status_bar(0, 1, 0, 0)) == "Idle  ·  1 Queue"
+        assert str(app._format_status_bar(0, 0, 5, 0)) == "Idle  ·  5 Failed"
+        active = str(app._format_status_bar(3, 5, 2, 2_100_000))
+        assert active.startswith("3 Downloading  ·  5 Queue  ·  2 Failed  ·  ")
+        assert "/s" in active
+        no_fail = str(app._format_status_bar(2, 0, 0, 1024))
+        assert "2 Downloading" in no_fail
+        assert "Queue" not in no_fail
+        assert "Failed" not in no_fail
+        app._engine_update_running = True
+        app._engine_update_status = "Updating: yt-dlp · checking… (2/7)"
+        updating = str(app._format_status_bar(0, 0, 0, 0))
+        assert updating == "Updating: yt-dlp · checking… (2/7)"
+        assert "Idle" not in updating
+
+
+@pytest.mark.asyncio
+async def test_engine_update_and_downloads_are_mutually_exclusive(tmp_path, monkeypatch):
+    calls = []
+
+    class FakeUpdater:
+        def __init__(self, config):
+            pass
+
+        def update_all(self, on_progress=None):
+            calls.append("update")
+            return {}
+
+    monkeypatch.setattr("tui.app.EngineUpdater", FakeUpdater)
+    app, queue = make_app(tmp_path, run_dispatcher=False)
+    app.run_dispatcher = True
+    queue.add("https://example.com/a.jpg")
+    async with app.run_test(size=(120, 32), notifications=True) as pilot:
+        await pilot.pause()
+        # Block engine update while a download slot is active.
+        sid = app.tracker.assign_slot("vid", "yt-dlp", "https://youtu.be/x")
+        app.tracker.update_slot(sid, percent=10.0, phase="downloading")
+        app.action_update_engines()
+        await pilot.pause()
+        assert app._engine_update_running is False
+        assert calls == []
+        assert any("active" in n.message for n in app._notifications)
+
+        # Block starting downloads while an engine update is running.
+        app.tracker.finish_slot(sid)
+        app._engine_update_running = True
+        await app._ensure_runner()
+        await pilot.pause()
+        assert app._runner is None
+        assert any("updating" in n.message for n in app._notifications)
+
+
+@pytest.mark.asyncio
 async def test_engine_update_is_skipped_in_demo_mode(monkeypatch):
     calls = []
 
@@ -1138,7 +1249,7 @@ async def test_engine_update_is_skipped_in_demo_mode(monkeypatch):
         def __init__(self, config):
             calls.append(config)
 
-        def update_all(self):
+        def update_all(self, on_progress=None):
             calls.append("run")
             return {}
 

@@ -8,7 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
-from typing import Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional, Tuple
 
 from core.config import ConfigManager
 from core.terminal import Style
@@ -325,7 +325,11 @@ class EngineUpdater:
         except Exception as e:
             return False, f"Git error: {e}"
 
-    def update_all(self, check_only: bool = False) -> Dict[str, bool]:
+    def update_all(
+        self,
+        check_only: bool = False,
+        on_progress: Optional[Callable[[str, str], None]] = None,
+    ) -> Dict[str, bool]:
         """Runs update check and upgrade routine across all download engines."""
         if check_only:
             # Read installed state only; never invoke updater functions in check mode.
@@ -344,11 +348,14 @@ class EngineUpdater:
         ]
 
         results = {}
-        for key, name, func in engines:
+        total = len(engines)
+        for index, (key, name, func) in enumerate(engines, 1):
             color = Style.engine_color(key)
             badge = f"{color}{Style.BOLD}[{name}]{Style.RESET}"
             sys.stdout.write(f"  • {badge:<22} Checking... ")
             sys.stdout.flush()
+            if on_progress:
+                on_progress(name, f"Updating: {name} · checking… ({index}/{total})")
 
             try:
                 ok, msg = func()
@@ -356,10 +363,15 @@ class EngineUpdater:
                 status_tag = Style.tag("✅", "OK", Style.GREEN) if ok else Style.tag("❌", "FAIL", Style.RED)
                 sys.stdout.write(f"\r\033[K  • {badge:<22} {status_tag} {msg}\n")
                 sys.stdout.flush()
+                if on_progress:
+                    state = "OK" if ok else "FAIL"
+                    on_progress(name, f"Updating: {name} · {state} ({index}/{total})")
             except Exception as e:
                 results[key] = False
                 sys.stdout.write(f"\r\033[K  • {badge:<22} {Style.tag('❌', 'FAIL', Style.RED)} Unexpected error: {e}\n")
                 sys.stdout.flush()
+                if on_progress:
+                    on_progress(name, f"Updating: {name} · FAIL ({index}/{total})")
 
         print(f"\n{Style.tag('✨', 'FINISHED', Style.GREEN)} {Style.success('Engine update check complete!')}\n")
         return results

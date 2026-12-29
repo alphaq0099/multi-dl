@@ -281,6 +281,9 @@ VerticalScroll {
 .settings-row Label { width: 26; padding-top: 1; color: #b9b4c7; }
 .settings-row Input { width: 1fr; }
 .settings-row Checkbox { width: auto; height: 1; margin-top: 1; padding: 0; }
+.settings-field { width: 1fr; height: auto; }
+.settings-field-right { margin-left: 2; }
+.settings-field-right Label { width: auto; margin-right: 1; }
 
 FilterOptions, SaveLinksModal, LoadSaveModal, FailureDetailsModal, EngineSettingsModal, EngineConfigModal, LogsScreen { align: center middle; }
 #adv-box {

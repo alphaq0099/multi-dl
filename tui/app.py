@@ -238,9 +238,13 @@ class LinkInput(TextArea):
         if event.button == 3:
             text = get_clipboard_text()
             if text:
-                self.insert(text)
+                if not text.endswith(("\n", "\r")):
+                    text += "\n"
+                result = self.insert(text, maintain_selection_offset=False)
+                self.move_cursor(result.end_location)
             self.focus()
             event.stop()
+            event.prevent_default()
             return
         await super()._on_mouse_down(event)
 
@@ -849,6 +853,7 @@ class MultiDlTui(App[None]):
         self._stdout_capture: Optional[_TuiLogStream] = None
         self._stderr_capture: Optional[_TuiLogStream] = None
         self._engine_update_running = False
+        self._engine_update_status = ""
 
     # ------------------------------------------------------------- layout
 
@@ -1014,14 +1019,17 @@ class MultiDlTui(App[None]):
                     with Horizontal(classes="settings-row"):
                         yield Label("Download directory")
                         yield Input(value=str(self.config.download_dir), id="set-download-dir")
-                    with Horizontal(classes="settings-row"):
-                        yield Label("Concurrent downloads")
-                        yield Input(value=str(self.config.get("general", "concurrent_downloads", 3)),
-                                    id="set-concurrency")
-                    with Horizontal(classes="settings-row"):
-                        yield Label("Min free space (MB)")
-                        yield Input(value=str(self.config.get("general", "min_free_space_mb", 500)),
-                                    id="set-min-free")
+                    with Horizontal(classes="settings-row settings-pair"):
+                        with Horizontal(classes="settings-field"):
+                            yield Label("Concurrent downloads")
+                            yield Input(
+                                value=str(self.config.get("general", "concurrent_downloads", 3)),
+                                id="set-concurrency")
+                        with Horizontal(classes="settings-field settings-field-right"):
+                            yield Label("Min free space (MB)")
+                            yield Input(
+                                value=str(self.config.get("general", "min_free_space_mb", 500)),
+                                id="set-min-free")
                 with Vertical(classes="settings-group"):
                     yield Static("Network", classes="group-title")
                     proxy = self.config.get("network", "proxy", "")
@@ -1035,25 +1043,27 @@ class MultiDlTui(App[None]):
                                        id="set-private", compact=True)
                 with Vertical(classes="settings-group"):
                     yield Static("Notifications", classes="group-title")
-                    with Horizontal(classes="settings-row"):
-                        yield Label("Completion chime")
-                        yield Checkbox(value=bool(self.config.notifications_enabled),
-                                       id="set-notify", compact=True)
-                    with Horizontal(classes="settings-row"):
-                        yield Label("Notification duration (s)")
-                        yield Input(
-                            value=f"{float(self.config.get('general', 'notification_timeout', 4)):g}",
-                            id="set-notify-timeout")
+                    with Horizontal(classes="settings-row settings-pair"):
+                        with Horizontal(classes="settings-field"):
+                            yield Label("Completion chime")
+                            yield Checkbox(value=bool(self.config.notifications_enabled),
+                                           id="set-notify", compact=True)
+                        with Horizontal(classes="settings-field settings-field-right"):
+                            yield Label("Notification duration (s)")
+                            yield Input(
+                                value=f"{float(self.config.get('general', 'notification_timeout', 4)):g}",
+                                id="set-notify-timeout")
                 with Vertical(classes="settings-group"):
                     yield Static("Engines", classes="group-title")
                     yield Static("Per-engine concurrency and native config files.",
                                  classes="hint")
-                    with Horizontal(classes="settings-row"):
-                        yield Label("Engine settings")
-                        yield Button("Open…", id="btn-engine-settings")
-                    with Horizontal(classes="settings-row"):
-                        yield Label("Engine updates")
-                        yield Button("Update engines", id="btn-engine-update")
+                    with Horizontal(classes="settings-row settings-pair"):
+                        with Horizontal(classes="settings-field"):
+                            yield Label("Engine settings")
+                            yield Button("Open…", id="btn-engine-settings")
+                        with Horizontal(classes="settings-field settings-field-right"):
+                            yield Label("Engine updates")
+                            yield Button("Update engines", id="btn-engine-update")
                 yield Static("Secrets stay masked; auth/API keys are managed by the CLI wizard.",
                              classes="hint")
             with Horizontal(classes="actions settings-footer"):
@@ -1201,6 +1211,50 @@ class MultiDlTui(App[None]):
         finally:
             self._tick_busy = False
 
+    def _format_status_bar(
+        self, active: int, queued: int, failed: int, speed: float,
+    ) -> Text:
+        text = Text(no_wrap=True, overflow="ellipsis")
+        sep = "  ·  "
+        if self._engine_update_running or self._engine_update_status:
+            msg = self._engine_update_status or "Updating: engines · checking…"
+            update_style = (
+                f"bold {TUI_THEME.warning}"
+                if "FAIL" in msg
+                else f"bold {TUI_THEME.accent}"
+            )
+            text.append(msg, style=update_style)
+        elif active > 0:
+            text.append(str(active), style=f"bold {TUI_THEME.accent}")
+            text.append(" Downloading", style=MUTED)
+            if queued > 0:
+                text.append(sep, style=MUTED)
+                text.append(str(queued), style=f"bold {TUI_THEME.accent}")
+                text.append(" Queue", style=MUTED)
+            if failed > 0:
+                text.append(sep, style=MUTED)
+                text.append(str(failed), style=f"bold {TUI_THEME.error}")
+                text.append(" Failed", style=MUTED)
+            text.append(sep, style=MUTED)
+            text.append(f"{format_bytes(int(speed))}/s", style=f"bold {TUI_THEME.success}")
+            if self._runner_state in ("Paused", "Stopping"):
+                text.append(f"{sep}{self._runner_state}", style=f"bold {TUI_THEME.warning}")
+            return text
+        else:
+            if self._runner_state in ("Paused", "Stopping"):
+                text.append(self._runner_state, style=f"bold {TUI_THEME.warning}")
+            else:
+                text.append("Idle", style=MUTED)
+        if queued > 0:
+            text.append(sep, style=MUTED)
+            text.append(str(queued), style=f"bold {TUI_THEME.accent}")
+            text.append(" Queue", style=MUTED)
+        if failed > 0:
+            text.append(sep, style=MUTED)
+            text.append(str(failed), style=f"bold {TUI_THEME.error}")
+            text.append(" Failed", style=MUTED)
+        return text
+
     async def _refresh_status(self) -> None:
         stats = await run_blocking(self.queue.stats)
         slots, _history = self.tracker.snapshot()
@@ -1209,21 +1263,7 @@ class MultiDlTui(App[None]):
         by_status = stats.get("by_status", {})
         queued = by_status.get(TaskStatus.QUEUED.value, 0) + by_status.get(TaskStatus.PENDING.value, 0)
         failed = by_status.get(TaskStatus.FAILED.value, 0)
-        text = Text()
-        text.append(str(active), style=f"bold {TUI_THEME.accent}")
-        text.append(" active  ·  ", style=MUTED)
-        text.append(str(queued), style=f"bold {TUI_THEME.accent}")
-        text.append(" queued  ·  ", style=MUTED)
-        text.append(str(failed), style=f"bold {TUI_THEME.error}")
-        text.append(" failed  ·  ", style=MUTED)
-        text.append(f"{format_bytes(int(speed))}/s", style=f"bold {TUI_THEME.success}")
-        if self._runner_state == "Running":
-            state_style = f"bold {TUI_THEME.success}"
-        elif self._runner_state in ("Paused", "Stopping"):
-            state_style = f"bold {TUI_THEME.warning}"
-        else:
-            state_style = MUTED
-        text.append(f"  ·  {self._runner_state}", style=state_style)
+        text = self._format_status_bar(active, queued, failed, speed)
         self.query_one("#status-left", Static).update(text)
         self._update_queue_control()
 
@@ -1469,8 +1509,19 @@ class MultiDlTui(App[None]):
                     severity="warning" if failed else "information",
                     title="Batch")
 
+    def _has_active_downloads(self) -> bool:
+        slots, _history = self.tracker.snapshot()
+        has_active_slot = any(s.status == "active" for s in slots.values())
+        runner_alive = self._runner is not None and not self._runner.done()
+        return has_active_slot or runner_alive or self._runner_state == "Running"
+
     async def _ensure_runner(self) -> None:
         if not self.run_dispatcher:
+            return
+        if self._engine_update_running:
+            self.notify(
+                "Cannot start downloads while engines are updating.",
+                severity="warning", title="Engine update")
             return
         async with self._runner_lock:
             if self._runner is not None and not self._runner.done():
@@ -2058,11 +2109,28 @@ class MultiDlTui(App[None]):
             self.notify("Engine updates are skipped in demo mode.",
                         severity="information", title="Engine update")
             return
+        if self._has_active_downloads():
+            self.notify(
+                "Cannot update engines while downloads are active.",
+                severity="warning", title="Engine update")
+            return
         self._engine_update_running = True
         self._set_update_button_busy(True)
+        self._set_engine_update_status("Updating: engines · checking…")
         self.notify("Updating download engines in the background — open Logs "
                     "(Ctrl+L) for details.", title="Engine update")
         asyncio.create_task(self._run_engine_update())
+
+    def _set_engine_update_status(self, message: str) -> None:
+        self._engine_update_status = message
+        if self.is_mounted:
+            asyncio.create_task(self._refresh_status())
+
+    def _report_engine_update_progress(self, _name: str, message: str) -> None:
+        try:
+            self.call_from_thread(self._set_engine_update_status, message)
+        except Exception:
+            pass
 
     def _set_update_button_busy(self, busy: bool) -> None:
         try:
@@ -2075,7 +2143,8 @@ class MultiDlTui(App[None]):
     async def _run_engine_update(self) -> None:
         try:
             results = await run_blocking(
-                lambda: EngineUpdater(self.config).update_all())
+                lambda: EngineUpdater(self.config).update_all(
+                    on_progress=self._report_engine_update_progress))
         except Exception as exc:
             self.notify(f"Engine update failed: {exc}",
                         severity="error", title="Engine update")
@@ -2083,6 +2152,7 @@ class MultiDlTui(App[None]):
         finally:
             self._engine_update_running = False
             self._set_update_button_busy(False)
+            self._set_engine_update_status("")
         failed = [name for name, ok in results.items() if not ok]
         succeeded = len(results) - len(failed)
         if failed:
